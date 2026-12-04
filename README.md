@@ -128,6 +128,38 @@ python server.py --port 4173
 
 ---
 
+## GitHub 社群與專案數據
+
+<p align="center">
+  <a href="https://github.com/ricky5932TW/market-terminal/stargazers"><img src="https://img.shields.io/github/stars/ricky5932TW/market-terminal?style=for-the-badge&logo=github&label=Stars" alt="GitHub Stars" /></a>
+  <a href="https://github.com/ricky5932TW/market-terminal/fork"><img src="https://img.shields.io/github/forks/ricky5932TW/market-terminal?style=for-the-badge&logo=github&label=Forks" alt="GitHub Forks" /></a>
+  <a href="https://github.com/ricky5932TW/market-terminal/issues"><img src="https://img.shields.io/github/issues/ricky5932TW/market-terminal?style=for-the-badge&logo=github&label=Issues" alt="Open Issues" /></a>
+  <a href="https://github.com/ricky5932TW/market-terminal"><img src="https://img.shields.io/github/languages/count/ricky5932TW/market-terminal?style=for-the-badge&label=Languages" alt="Repository language count" /></a>
+  <a href="https://github.com/ricky5932TW/market-terminal/commits/main"><img src="https://img.shields.io/github/last-commit/ricky5932TW/market-terminal?style=for-the-badge&logo=github&label=Last%20Commit" alt="Last commit" /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ricky5932TW/market-terminal">
+    <img src="https://github-readme-stats.vercel.app/api/pin/?username=ricky5932TW&repo=market-terminal&theme=tokyonight&hide_border=true" alt="market-terminal GitHub repository card" />
+  </a>
+  <img src="https://github-readme-stats.vercel.app/api/top-langs/?username=ricky5932TW&layout=compact&theme=tokyonight&hide_border=true" alt="GitHub account language distribution" />
+</p>
+
+<p align="center">
+  <b>專案貢獻者</b><br />
+  <a href="https://github.com/ricky5932TW/market-terminal/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=ricky5932TW/market-terminal" alt="market-terminal contributors" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ricky5932TW/market-terminal/graphs/commit-activity">
+    <img src="https://github-readme-activity-graph.vercel.app/graph?username=ricky5932TW&theme=tokyo-night&hide_border=true&area=true" alt="GitHub contribution activity graph" />
+  </a>
+</p>
+
+---
+
 ## 基本用法
 
 1. **查詢標的與自選股**：於頂部搜尋列輸入代碼（例如 `2330`、`NVDA`、`7203.T`、`^TWII`）並按 `GO`，或從左側自選股清單（範例見 `examples/watchlist.example.json`）點擊切換。
@@ -157,3 +189,10 @@ python server.py --port 4173
 > **免責聲明**：本專案僅供市場研究、技術驗證與個人記帳用途，所有預測模型輸出與指標訊號均不構成任何投資建議。
 
 採用 [MIT License](LICENSE) 授權。
+
+---
+
+## 開發中子系統
+
+1. **雙向借券利率預測**
+2. **財經網紅投資團隊**
