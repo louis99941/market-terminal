@@ -15,6 +15,23 @@
 
 ---
 
+!!! info "多語系文件 / English & Auto-Translate"
+    已提供原生 **[English Overview](en/index.md)** 與 **[Video Walkthroughs (EN)](en/video-walkthroughs.md)**；瀏覽任何技術文件頁面時，也可點擊頁首工具列 **`Auto Translate`** 即時切換為英文、日文或簡體中文（程式碼與公式自動保留原文）。
+
+---
+
+## 決策流程總覽
+
+```mermaid
+flowchart LR
+    A["1. 總經與跨資產掃描<br/>Macro & Cross-Asset"] --> B["2. 雙欄 K 線與量化指標<br/>MA / SR-VP / PE / 融資"]
+    B --> C["3. 開倉價與機率預測<br/>Fib 買點 + AI / MC 扇形區間"]
+    C --> D["4. 自選股重大新聞<br/>事件過濾 × 即時翻譯"]
+    D --> E["5. 跨市場記帳與時光機<br/>再平衡建議 + A→B 快照"]
+```
+
+---
+
 ## 核心能力總覽
 
 <div class="grid cards" markdown>
@@ -164,7 +181,8 @@
 
 | 章節 | 說明 |
 | :--- | :--- |
-| [操作影片導覽](video-walkthroughs.md) | 4 段短片拆解與完整綜合操作流程 MP4 |
+| [English Overview](en/index.md) | 原生英文首頁與快速指南（另提供全站自動翻譯元件） |
+| [操作影片導覽](video-walkthroughs.md) | 4 段短片拆解與完整綜合操作流程 MP4（[English](en/video-walkthroughs.md)） |
 | [多語系與介面客製化](i18n-and-interface.md) | 4 語系零依賴架構、浮層左側欄、十字線圖示與 SEO 設定 |
 | [預測引擎與開倉模型](forecast-engine.md) | QuantGlass Gateway / Worker 架構、4 模型規格、SSE 串流、本地 GBM 蒙地卡羅與斐波那契開倉邏輯 |
 | [多市場獨立記帳與再平衡](portfolio-management.md) | 帳本 Schema、跨市場幣別換算、目標權重偏離度、整股再平衡、雙分頁快照時光機與跨年度熱力矩陣 |

@@ -66,9 +66,22 @@ markdown_extensions:
 extra_javascript:
   - javascripts/mathjax.js
   - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+  - javascripts/translate-widget.js
+
+extra:
+  alternate:
+    - name: 繁體中文
+      link: ./
+      lang: zh-Hant
+    - name: English
+      link: en/
+      lang: en
 
 nav:
   - 首頁: index.md
+  - English (EN):
+      - Overview: en/index.md
+      - Video Walkthroughs: en/video-walkthroughs.md
   - 核心功能指南:
       - 預測引擎與開倉模型: forecast-engine.md
       - 多市場獨立記帳與再平衡: portfolio-management.md
