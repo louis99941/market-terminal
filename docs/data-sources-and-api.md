@@ -62,6 +62,14 @@
 | `DELETE` | `/api/state` | — | 清除 `saved_state.json` |
 | `POST` | `/api/shutdown` | `{ "confirm": true }` | 安全關閉所有由終端啟動的 QuantGlass 子程序並終止 `server.py` |
 
+### 2.5 多語系字典與靜態 SEO 端點
+
+| 方法 | 路徑 | 查詢參數 / 驗證規則 | 說明 |
+| :---: | :--- | :--- | :--- |
+| `GET` | `/locales/{lang}.json` | 僅允許 `zh-Hant`、`en`、`ja`、`zh-Hans`（拒絕路徑穿越與編碼跳脫字元） | 回傳前端四語系翻譯字典 JSON（`Cache-Control: no-cache`） |
+| `GET` | `/robots.txt` | — | 靜態搜尋引擎索引規則 |
+| `GET` | `/sitemap.xml` | — | 含四語系 `hreflang` 交替連結的 XML Sitemap |
+
 ### 2.4 自選股重大新聞與翻譯
 
 使用者操作、篩選與降級行為請參閱 [自選股重大新聞使用指南](watchlist-news.md)。

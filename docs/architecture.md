@@ -12,7 +12,8 @@
 flowchart TB
     subgraph Browser["前端 (site/public/)"]
         HTML["index.html + styles.css"]
-        APP["app.js (狀態 / 總經 / SSE 接收)"]
+        I18N["i18n.js + locales/*.json (4語系零依賴)"]
+        APP["app.js (狀態 / 總經 / 十字線連動 / SSE)"]
         CHARTS["charts.js (Lightweight Charts + Pine 疊加層)"]
         DATA["data.js (指標計算 + 本地 GBM MC)"]
         PF["portfolio-engine.js + portfolio-ui.js"]
@@ -54,14 +55,18 @@ flowchart TB
 market-terminal/
 ├── server.py                         # 零依賴主伺服器（靜態檔案 + API 代理 + 子程序管理）
 ├── watchlist_news.py                 # 自選股新聞彙整、去重、事件分類、翻譯與記憶體快取
+├── robots.txt / sitemap.xml          # 搜尋引擎索引與四語系 hreflang Sitemap
 ├── start.bat / start.sh              # Mode A：純終端一鍵啟動腳本
 ├── start_models.bat / start_models.sh # Mode B：終端 + 4 模型 AI 引擎一鍵啟動腳本
 ├── scripts/
+│   ├── extract-i18n.mjs              # 四語系字典檢查 (--check) 與 CJK 字串掃描
 │   ├── start_platform.ps1            # Windows 純終端 PowerShell 啟動器
 │   └── start_models.ps1              # Windows 全模型 PowerShell 啟動器
 ├── site/public/                      # 前端靜態資源（無需建置步驟）
 │   ├── index.html
 │   ├── styles.css
+│   ├── i18n.js                       # 零依賴四語系執行時期引擎
+│   ├── locales/                      # zh-Hant.json / en.json / ja.json / zh-Hans.json
 │   ├── app.js
 │   ├── charts.js
 │   ├── data.js
@@ -70,8 +75,10 @@ market-terminal/
 │   ├── watchlist-news.js             # 自選股重大新聞抽屜與純邏輯 helpers
 │   └── vendor/lightweight-charts.standalone.production.js
 ├── tests/
-│   ├── test_watchlist_news.py        # 39 個 Python 單元測試
-│   ├── test_watchlist_news_ui.mjs    # 7 個 Node 純邏輯測試
+│   ├── test_i18n_server.py           # server.py /locales /robots /sitemap 安全性測試
+│   ├── test_i18n_ui.mjs              # QuantI18n 語系正規化與字典覆蓋率測試
+│   ├── test_watchlist_news.py        # 單元測試（新聞去重、降級、翻譯與快取）
+│   ├── test_watchlist_news_ui.mjs    # Node 純邏輯測試
 │   └── verify_ui.js                  # HTML / JS / CSS 接線驗證
 ├── forecast_engine/                  # 可選 QuantGlass 4 模型引擎
 │   ├── gateway/                      # FastAPI Gateway (:8000)
