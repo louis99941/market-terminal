@@ -1456,6 +1456,9 @@
         loadMarginBalance(loaded);
       }
       evaluateAndRenderHealth();
+      if (window.WatchlistNews && typeof window.WatchlistNews.onActiveSymbolChanged === 'function') {
+        window.WatchlistNews.onActiveSymbolChanged(state.symbol);
+      }
     };
 
     const res = await fetchLiveChartAsset(norm);
@@ -3584,6 +3587,9 @@
     }
     if (nextView === 'portfolio') {
       setSidebarState(false);
+      if (window.WatchlistNews && typeof window.WatchlistNews.close === 'function') {
+        window.WatchlistNews.close();
+      }
       if (window.PortfolioWorkspace && typeof window.PortfolioWorkspace.onActivate === 'function') {
         window.PortfolioWorkspace.onActivate();
       }
@@ -3708,6 +3714,9 @@
       state.watchlist = res.items;
       renderWatchlist();
       refreshWatchlistQuotes();
+      if (window.WatchlistNews && typeof window.WatchlistNews.onWatchlistChanged === 'function') {
+        window.WatchlistNews.onWatchlistChanged(state.watchlist);
+      }
     }
   }
 
@@ -3731,6 +3740,9 @@
     setWatchlistStatus(res.duplicate ? `${res.item.symbol} 已存在` : `已加入 ${res.item.symbol}`, 'ok');
     renderWatchlist();
     refreshWatchlistQuotes();
+    if (window.WatchlistNews && typeof window.WatchlistNews.onWatchlistChanged === 'function') {
+      window.WatchlistNews.onWatchlistChanged(state.watchlist, { addedSymbol: norm });
+    }
   }
 
   async function handleRemoveWatchlist(sym) {
@@ -3744,6 +3756,9 @@
     state.watchlist = Array.isArray(res.items) ? res.items : state.watchlist.filter((it) => it.symbol !== sym);
     setWatchlistStatus(`已移除 ${sym}`, 'ok');
     renderWatchlist();
+    if (window.WatchlistNews && typeof window.WatchlistNews.onWatchlistChanged === 'function') {
+      window.WatchlistNews.onWatchlistChanged(state.watchlist);
+    }
   }
 
   function renderSidebarModelsPanel() {
@@ -5109,5 +5124,23 @@
       getWatchlist: () => (Array.isArray(state.watchlist) ? state.watchlist.slice() : []),
       getActiveSymbol: () => state.symbol,
     });
+  }
+
+  // WatchlistNews initialization
+  if (window.WatchlistNews && typeof window.WatchlistNews.init === 'function') {
+    window.WatchlistNews.init({
+      drawerEl: document.getElementById('watchlistNewsDrawer'),
+      triggerBtn: document.getElementById('btnWatchlistNews'),
+      badgeEl: document.getElementById('watchlistNewsBadge'),
+      degradedDotEl: document.getElementById('watchlistNewsDegradedDot'),
+      sidebarEl: document.getElementById('leftSidebar'),
+      onSelectSymbol: (sym) => {
+        setActiveView('terminal');
+        selectSymbol(sym);
+      },
+      getWatchlist: () => (Array.isArray(state.watchlist) ? state.watchlist.slice() : []),
+      getActiveSymbol: () => state.symbol
+    });
+    window.WatchlistNews.scheduleBootPreload();
   }
 })(window);

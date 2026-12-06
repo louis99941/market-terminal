@@ -2523,6 +2523,50 @@
     }
   }
 
+  async function fetchWatchlistNews(opts = {}) {
+    const {
+      refresh = false,
+      days = 7,
+      symbol = 'ALL',
+      market = 'ALL',
+      majorOnly = false
+    } = opts;
+    const params = new URLSearchParams();
+    if (refresh) params.set('refresh', '1');
+    params.set('days', String(days));
+    params.set('symbol', symbol);
+    params.set('market', market);
+    if (majorOnly) params.set('major_only', '1');
+    try {
+      const res = await fetch(`/api/watchlist/news?${params.toString()}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || !data.ok) {
+        return { ok: false, error: (data && data.error) || `HTTP ${res.status}`, items: [], count24h: 0, degradedSources: [] };
+      }
+      return { ok: true, ...data };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err), items: [], count24h: 0, degradedSources: [] };
+    }
+  }
+
+  async function translateWatchlistNewsSummary(id, text, lang = 'zh-Hant') {
+    try {
+      const res = await fetch('/api/watchlist/news/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, text, lang }),
+        cache: 'no-store'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data) {
+        return { ok: false, translated: false, text: '', fallbackReason: (data && data.fallbackReason) || `HTTP ${res.status}` };
+      }
+      return { ok: true, translated: Boolean(data.translated), text: data.translated || '', fallbackReason: data.fallbackReason || null };
+    } catch (err) {
+      return { ok: false, translated: false, text: '', fallbackReason: String((err && err.message) || err) };
+    }
+  }
+
   function _computeEmaDerivatives(values) {
     const n = values.length;
     if (n < 2) {
@@ -2719,6 +2763,8 @@
     removeWatchlistSymbol,
     fetchFundamentals,
     fetchMarginBalance,
+    fetchWatchlistNews,
+    translateWatchlistNewsSummary,
     fetchQuantGlassHealth,
     startQuantGlassServices,
     streamQuantGlassForecast,

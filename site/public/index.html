@@ -44,30 +44,6 @@
           </div>
 
           <div class="ctrl-cluster">
-            <div class="btn-group" id="themeSwitcher" role="group" aria-label="配色">
-              <button type="button" class="t-btn active" data-theme-val="bloomberg">Bloomberg</button>
-              <button type="button" class="t-btn" data-theme-val="tradingview">TradingView</button>
-              <button type="button" class="t-btn" data-theme-val="binance">Binance</button>
-              <button type="button" class="t-btn" data-theme-val="ibkr">IBKR</button>
-            </div>
-          </div>
-
-          <div class="ctrl-cluster">
-            <div class="btn-group" id="kdirSwitcher" role="group" aria-label="K棒方向">
-              <button type="button" class="t-btn active" data-kdir-val="intl">
-                <span class="k-dots"><i class="dot-g"></i><i class="dot-r"></i></span>綠漲紅跌
-              </button>
-              <button type="button" class="t-btn" data-kdir-val="tw">
-                <span class="k-dots"><i class="dot-r"></i><i class="dot-g"></i></span>紅漲綠跌
-              </button>
-            </div>
-            <div class="btn-group" id="kfillSwitcher" role="group" aria-label="K棒實體">
-              <button type="button" class="t-btn active" data-kfill-val="solid">實心</button>
-              <button type="button" class="t-btn" data-kfill-val="hollow">空心</button>
-            </div>
-          </div>
-
-          <div class="ctrl-cluster">
             <div class="btn-group" id="crosshairSyncSwitcher" role="group" aria-label="日週月K十字線連動">
               <button type="button" class="t-btn active" id="btnSyncCrosshairV" data-sync-axis="vertical" aria-pressed="true" title="日K與週/月K十字線垂直線（日期）連動">垂直連動</button>
               <button type="button" class="t-btn active" id="btnSyncCrosshairH" data-sync-axis="horizontal" aria-pressed="true" title="日K與週/月K十字線水平線（價位）連動">水平連動</button>
@@ -142,6 +118,14 @@
             </svg>
           </button>
           <div class="sb-rail-spacer"></div>
+          <button type="button" class="sb-rail-btn" data-sb-tab="appearance" title="介面風格與 K 棒設定" aria-label="介面風格與 K 棒設定">
+            <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M10 3a7 7 0 1 0 0 14h1.2a1.8 1.8 0 0 0 1.3-3.1 1.6 1.6 0 0 1 1.1-2.7H15a2 2 0 0 0 2-2A6.3 6.3 0 0 0 10 3Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+              <circle cx="6.8" cy="9.2" r="1" fill="currentColor"/>
+              <circle cx="9.2" cy="6.6" r="1" fill="currentColor"/>
+              <circle cx="12.5" cy="7.2" r="1" fill="currentColor"/>
+            </svg>
+          </button>
           <div class="sb-rail-sep"></div>
           <button type="button" class="sb-rail-btn sb-shutdown-btn" id="btnShutdownService" title="完全關閉服務（主伺服器與所有模型服務）" aria-label="完全關閉服務">
             <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true">
@@ -157,6 +141,11 @@
             <header class="sb-head">
               <span class="sb-title">自選個股</span>
               <span class="sb-badge mono" id="watchlistCount">0</span>
+              <button type="button" class="wn-btn-news" id="btnWatchlistNews" title="重大新聞" aria-label="自選股重大新聞">
+                <span>重大新聞</span>
+                <span class="wn-badge mono" id="watchlistNewsBadge" hidden>0</span>
+                <span class="wn-badge-dot" id="watchlistNewsDegradedDot" hidden aria-hidden="true"></span>
+              </button>
             </header>
             <div class="sb-watchlist-form">
               <div class="sb-input-row">
@@ -288,8 +277,49 @@
               </div>
             </div>
           </section>
+
+          <!-- TAB 4: APPEARANCE & CANDLESTICK -->
+          <section class="sb-panel" data-sb-panel="appearance" hidden>
+            <header class="sb-head">
+              <span class="sb-title">風格與 K 棒</span>
+              <span class="sb-badge mono">UI</span>
+            </header>
+            <div class="sb-scroll sb-pad">
+              <div class="sb-block">
+                <div class="sb-block-title">介面風格</div>
+                <div class="btn-group sb-btn-grid" id="themeSwitcher" role="group" aria-label="配色">
+                  <button type="button" class="t-btn active" data-theme-val="bloomberg">Bloomberg</button>
+                  <button type="button" class="t-btn" data-theme-val="tradingview">TradingView</button>
+                  <button type="button" class="t-btn" data-theme-val="binance">Binance</button>
+                  <button type="button" class="t-btn" data-theme-val="ibkr">IBKR</button>
+                </div>
+              </div>
+
+              <div class="sb-block">
+                <div class="sb-block-title">K 棒漲跌配色</div>
+                <div class="btn-group sb-btn-grid" id="kdirSwitcher" role="group" aria-label="K棒方向">
+                  <button type="button" class="t-btn active" data-kdir-val="intl">
+                    <span class="k-dots"><i class="dot-g"></i><i class="dot-r"></i></span>綠漲紅跌
+                  </button>
+                  <button type="button" class="t-btn" data-kdir-val="tw">
+                    <span class="k-dots"><i class="dot-r"></i><i class="dot-g"></i></span>紅漲綠跌
+                  </button>
+                </div>
+              </div>
+
+              <div class="sb-block">
+                <div class="sb-block-title">K 棒實體樣式</div>
+                <div class="btn-group sb-btn-grid" id="kfillSwitcher" role="group" aria-label="K棒實體">
+                  <button type="button" class="t-btn active" data-kfill-val="solid">實心</button>
+                  <button type="button" class="t-btn" data-kfill-val="hollow">空心</button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </aside>
+
+      <aside class="wn-drawer" id="watchlistNewsDrawer" aria-label="自選股重大新聞" hidden></aside>
 
       <!-- 4-COLUMN WORKSTATION GRID -->
       <main class="workstation-grid is-empty" id="workstationGrid">
@@ -749,6 +779,7 @@
   <script src="./charts.js"></script>
   <script src="./portfolio-engine.js"></script>
   <script src="./portfolio-ui.js"></script>
+  <script src="./watchlist-news.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
