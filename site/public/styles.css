@@ -2842,6 +2842,8 @@ input[type="number"] {
   border-color: var(--status-red-border);
 }
 
+/* Stacked above the watchlist news drawer (z-index 60), which itself sits
+   above TradingView's pane-separator drag handle (z-index 50). */
 .sb-drawer {
   position: absolute;
   top: 0;
@@ -2855,7 +2857,7 @@ input[type="number"] {
   background: var(--bg-panel);
   border-right: 1px solid var(--border-strong);
   box-shadow: 6px 0 20px rgba(0, 0, 0, 0.35);
-  z-index: 45;
+  z-index: 70;
 }
 
 .left-sidebar.collapsed .sb-drawer {
@@ -3317,6 +3319,102 @@ input[type="number"] {
   color: var(--text-primary);
   background: var(--bg-head);
   padding: 0 3px;
+}
+
+.sb-lang-popover {
+  position: absolute;
+  left: calc(var(--sb-rail-w, 30px) + 6px);
+  bottom: 44px;
+  z-index: 55;
+  min-width: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--bg-elevated, var(--bg-panel));
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+.sb-lang-popover[hidden] {
+  display: none;
+}
+
+.sb-crosshair-popover {
+  position: absolute;
+  left: calc(var(--sb-rail-w, 30px) + 6px);
+  bottom: 70px;
+  z-index: 55;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--bg-elevated, var(--bg-panel));
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+.sb-crosshair-popover[hidden] {
+  display: none;
+}
+
+.sb-crosshair-popover .btn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: transparent;
+}
+
+.sb-crosshair-popover .t-btn {
+  border-right: none;
+  border: 1px solid transparent;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 5px 8px;
+}
+
+.sb-lang-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-lang-option:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.sb-lang-option.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
+}
+
+.sb-lang-option.active::after {
+  content: '●';
+  font-size: 8px;
+  color: var(--accent);
+}
+
+.sb-rail-btn.is-open {
+  color: var(--accent-text, var(--accent));
+  background: var(--accent-dim);
+  border-color: var(--accent);
 }
 
 /* ==========================================================================
@@ -4757,14 +4855,19 @@ input[type="number"] {
 
 
 /* Drawer shell: floats over the left side of the main chart,
-   flush to the right edge of the left sidebar, no backdrop. */
+   flush to the right edge of the left sidebar, no backdrop.
+   z-index 60 > 50: TradingView renders its pane-separator drag handle at
+   z-index 50 (9px tall, top:-4px, filled with separatorHoverColor = --accent
+   on hover). At 40 the handle painted a stray amber bar over the drawer list
+   and the chart separator showed through it, so the drawer must stack above
+   the chart's internal handles. */
 .wn-drawer {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 252px;
   width: clamp(460px, 38vw, 580px);
-  z-index: 40;
+  z-index: 60;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
@@ -5226,3 +5329,16 @@ input[type="number"] {
 .wn-list:empty {
   display: none;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -53,6 +53,7 @@ from watchlist_news import build_watchlist_news, translate_article_summary
 
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "site" / "public"
+LOCALES_DIR = STATIC_DIR / "locales"
 STATE_FILE = ROOT / "saved_state.json"
 _state_lock = threading.Lock()
 WATCHLIST_FILE = ROOT / "watchlist.json"
@@ -164,6 +165,8 @@ SYMBOL_MAP: dict[str, str] = {
 VALID_INTERVALS = {"1d", "1wk", "1mo"}
 VALID_RANGES = {"1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"}
 SYMBOL_RE = re.compile(r"^[A-Za-z0-9^=.\-/:]{1,20}$")
+VALID_LOCALES = frozenset({"zh-Hant", "en", "ja", "zh-Hans"})
+LOCALE_CODE_RE = re.compile(r"^[a-z]{2}(?:-[A-Za-z]{2,4})?$")
 
 
 def _normalize_raw_symbol(symbol: str) -> str:
@@ -2946,8 +2949,9 @@ class Handler(SimpleHTTPRequestHandler):
         sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
 
     def end_headers(self):
-        if not self.path.startswith("/api/"):
+        if not self.path.startswith("/api/") and not getattr(self, "_cache_control_sent", False):
             self.send_header("Cache-Control", "no-cache")
+        self._cache_control_sent = False
         super().end_headers()
 
     def _json(self, status: int, payload: object):
@@ -2955,10 +2959,58 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self._cache_control_sent = True
         self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_bytes(self, status: int, body: bytes, content_type: str, cache_control: str = "no-cache"):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self._cache_control_sent = True
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_root_file(self, filename: str, content_type: str):
+        root_dir = ROOT.resolve()
+        target = (ROOT / filename).resolve()
+        if not target.is_relative_to(root_dir) or not target.is_file():
+            return self._json(404, {"error": f"{filename} not found", "source": "error"})
+        return self._send_bytes(200, target.read_bytes(), content_type, cache_control="no-cache")
+
+    def _serve_locale_json(self, path: str):
+        lower_path = path.lower()
+        if (
+            ".." in lower_path
+            or "\\" in lower_path
+            or "%2e" in lower_path
+            or "%2f" in lower_path
+            or "%5c" in lower_path
+        ):
+            return self._json(400, {"error": "invalid locale", "source": "error"})
+        rel = path[len("/locales/"):]
+        if not rel or "/" in rel or not rel.endswith(".json"):
+            return self._json(400, {"error": "invalid locale", "source": "error"})
+        lang = rel[:-5]
+        if not LOCALE_CODE_RE.match(lang):
+            return self._json(400, {"error": "invalid locale", "source": "error"})
+        if lang not in VALID_LOCALES:
+            return self._json(404, {"error": "unknown locale", "source": "error"})
+        locales_root = LOCALES_DIR.resolve()
+        target = (LOCALES_DIR / f"{lang}.json").resolve()
+        if not target.is_relative_to(locales_root):
+            return self._json(400, {"error": "invalid locale", "source": "error"})
+        if not target.is_file():
+            return self._json(404, {"error": "locale not found", "source": "error"})
+        return self._send_bytes(
+            200,
+            target.read_bytes(),
+            "application/json; charset=utf-8",
+            cache_control="no-cache",
+        )
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -3203,6 +3255,12 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/locales/"):
+            return self._serve_locale_json(parsed.path)
+        if parsed.path == "/robots.txt":
+            return self._serve_root_file("robots.txt", "text/plain; charset=utf-8")
+        if parsed.path == "/sitemap.xml":
+            return self._serve_root_file("sitemap.xml", "application/xml; charset=utf-8")
         if not parsed.path.startswith("/api/"):
             return super().do_GET()
         qs = urllib.parse.parse_qs(parsed.query)

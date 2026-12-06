@@ -108,25 +108,65 @@
     });
   }
 
+  function t(key, vars, fb) {
+    if (global.QuantI18n && typeof global.QuantI18n.t === 'function') {
+      return global.QuantI18n.t(key, vars, fb);
+    }
+    let out = typeof fb === 'string' ? fb : String(key || '');
+    if (vars && typeof vars === 'object') {
+      out = out.replace(/\{([A-Za-z0-9_.-]+)\}/g, (m, k) =>
+        Object.prototype.hasOwnProperty.call(vars, k) && vars[k] !== undefined && vars[k] !== null
+          ? String(vars[k])
+          : m
+      );
+    }
+    return out;
+  }
+
+  function getLocaleTag() {
+    const lang = global.QuantI18n && typeof global.QuantI18n.getLang === 'function'
+      ? global.QuantI18n.getLang()
+      : 'zh-Hant';
+    if (lang === 'en') return 'en-US';
+    if (lang === 'ja') return 'ja-JP';
+    if (lang === 'zh-Hans') return 'zh-CN';
+    return 'zh-TW';
+  }
+
+  const EVENT_TYPE_KEYS = {
+    earnings: 'watchlistNews.eventEarnings',
+    revenue: 'watchlistNews.eventRevenue',
+    call: 'watchlistNews.eventGuidance',
+    guidance: 'watchlistNews.eventGuidance',
+    ma: 'watchlistNews.eventMna',
+    mna: 'watchlistNews.eventMna',
+    rating: 'watchlistNews.eventRating',
+    dividend: 'watchlistNews.eventDividend',
+    filing: 'watchlistNews.eventMajor',
+    major: 'watchlistNews.eventMajor'
+  };
+
   /**
    * Format relative time for compact terminal display.
    * @param {string|number} isoString - ISO timestamp or ms
    * @param {number} nowMs - Current timestamp
-   * @returns {string} Fixed-width compact format: '剛剛', 'Xm', 'Xh', 'Xd'
+   * @param {Function} [tFn] - Optional translation function
+   * @returns {string} Compact relative time token
    */
-  function formatRelativeTime(isoString, nowMs) {
+  function formatRelativeTime(isoString, nowMs, tFn) {
     const ts = toEpochMs(isoString);
     if (!Number.isFinite(ts)) return '  --';
     const diffMs = nowMs - ts;
     if (diffMs < 0) return '  --';
+    const tr = typeof tFn === 'function' ? tFn : t;
     const diffSec = Math.floor(diffMs / 1000);
-    if (diffSec < 60) return '剛剛';
+    if (diffSec < 60) return tr('watchlistNews.justNow', undefined, '剛剛');
     const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m`;
+    if (diffMin < 60) return tr('watchlistNews.minutesAgo', { n: diffMin }, `${diffMin}m`);
     const diffHour = Math.floor(diffMin / 60);
-    if (diffHour < 24) return `${diffHour}h`;
+    if (diffHour < 24) return tr('watchlistNews.hoursAgo', { n: diffHour }, `${diffHour}h`);
     const diffDay = Math.floor(diffHour / 24);
-    return `${diffDay}d`;
+    return tr('watchlistNews.daysAgo', { n: diffDay }, `${diffDay}d`);
   }
 
   /**
@@ -159,6 +199,30 @@
       .replace(/'/g, '&#39;');
   }
 
+  /**
+   * Explain why the drawer is degraded when degradedSources is empty.
+   * Pure logic (no DOM) so it can be unit-tested; the popover renders the result.
+   * @param {Object} state - { staleSymbols?: string[], cacheAgeSec?: number }
+   * @param {Function} [tFn] - Optional translation function
+   * @returns {{hasDetail: boolean, headline: string, symbolsLabel: string,
+   *            symbols: string, age: string}}
+   */
+  function describeStaleState(state, tFn) {
+    const tr = typeof tFn === 'function' ? tFn : t;
+    const symbols = Array.isArray(state && state.staleSymbols)
+      ? state.staleSymbols.filter(Boolean)
+      : [];
+    const ageSec = Number(state && state.cacheAgeSec);
+    const minutes = Number.isFinite(ageSec) && ageSec > 0 ? Math.max(1, Math.round(ageSec / 60)) : 0;
+    return {
+      hasDetail: symbols.length > 0 || minutes > 0,
+      headline: tr('watchlistNews.staleHeadline', undefined, '即時來源暫時無法連線，已改用快取資料'),
+      symbolsLabel: tr('watchlistNews.staleSymbolsLabel', undefined, '快取標的'),
+      symbols: symbols.join(', '),
+      age: minutes > 0 ? tr('watchlistNews.staleAge', { minutes }, `約 ${minutes} 分鐘前的資料`) : '',
+    };
+  }
+
   // ============================================================
   // Drawer UI Controller
   // ============================================================
@@ -169,6 +233,7 @@
     formatRelativeTime,
     sanitizeExternalUrl,
     escapeHtml,
+    describeStaleState,
 
     // State
     _state: {
@@ -177,6 +242,8 @@
       updatedAt: null,
       stale: false,
       partialFailure: false,
+      staleSymbols: [],
+      cacheAgeSec: 0,
       degradedSources: [],
       count24h: 0,
       loading: false,
@@ -219,6 +286,8 @@
     _pollTimer: null,
     _bootPreloadTimer: null,
     _lastFetchPromise: null,
+    _langUnsub: null,
+    _docEventsBound: false,
 
     // --------------------------------------------------------------------
     // Initialization
@@ -267,6 +336,47 @@
       this._renderDrawerStructure();
       this._bindEvents();
       this._state.activeSymbol = this._config.getActiveSymbol();
+
+      if (!this._langUnsub && global.QuantI18n && typeof global.QuantI18n.onChange === 'function') {
+        this._langUnsub = global.QuantI18n.onChange(() => {
+          this.refreshLocale();
+        });
+      }
+    },
+
+    refreshLocale() {
+      const drawer = this._elements.drawer;
+      if (!drawer) return;
+      const setText = (sel, key, fb, vars) => {
+        const el = drawer.querySelector(sel);
+        if (el) el.textContent = t(key, vars, fb);
+      };
+      const setAttr = (sel, attr, key, fb) => {
+        const el = drawer.querySelector(sel);
+        if (el) el.setAttribute(attr, t(key, undefined, fb));
+      };
+      setText('.wn-head-title', 'watchlistNews.title', '自選股重大新聞');
+      setAttr('#wnRefreshBtn', 'title', 'watchlistNews.refreshTitle', '手動重新整理');
+      setAttr('#wnRefreshBtn', 'aria-label', 'watchlistNews.refreshAria', '重新整理');
+      setAttr('#wnCloseBtn', 'aria-label', 'watchlistNews.closeAria', '關閉');
+      setAttr('[data-wn-row="market-symbol"]', 'aria-label', 'watchlistNews.filterMarketSymbolAria', '市場與標的篩選');
+      setAttr('.wn-market-seg', 'aria-label', 'watchlistNews.marketAria', '市場');
+      setText('.wn-market-seg [data-market="ALL"]', 'watchlistNews.marketAll', '全部');
+      setAttr('#wnSymbolSelect', 'aria-label', 'watchlistNews.symbolAria', '自選股');
+      setAttr('[data-wn-row="time-major"]', 'aria-label', 'watchlistNews.filterTimeMajorAria', '時間與重大事件');
+      setAttr('.wn-time-seg', 'aria-label', 'watchlistNews.timeAria', '時間範圍');
+      setText('.wn-major-toggle span', 'watchlistNews.majorOnly', '僅看重大');
+      setAttr('#wnDegradedPopover', 'aria-label', 'watchlistNews.degradedPopoverAria', '降級來源詳情');
+      setText('#wnRetryDegraded', 'watchlistNews.retryFailed', '重試失敗來源');
+      setAttr('#wnList', 'aria-label', 'watchlistNews.listAria', '新聞列表');
+      setText('#wnEmptyRetry', 'watchlistNews.retryRefresh', '重新整理');
+
+      this._updateSymbolDropdown();
+      this._renderHeader();
+      this._renderList();
+      if (this._elements.degradedPopover && !this._elements.degradedPopover.hidden) {
+        this._renderDegradedPopover();
+      }
     },
 
     _renderDrawerStructure() {
@@ -274,55 +384,55 @@
       drawer.innerHTML = `
         <header class="wn-head">
           <div class="wn-head-left">
-            <span class="wn-head-title">自選股重大新聞</span>
-            <span class="wn-head-updated mono" id="wnUpdatedAt">尚未載入</span>
+            <span class="wn-head-title">${this.escapeHtml(t('watchlistNews.title', undefined, '自選股重大新聞'))}</span>
+            <span class="wn-head-updated mono" id="wnUpdatedAt">${this.escapeHtml(t('watchlistNews.notLoaded', undefined, '尚未載入'))}</span>
           </div>
           <div class="wn-head-right">
-            <button type="button" class="wn-btn-refresh mono" id="wnRefreshBtn" title="手動重新整理" aria-label="重新整理">⟳</button>
-            <button type="button" class="wn-btn-close mono" id="wnCloseBtn" aria-label="關閉">×</button>
+            <button type="button" class="wn-btn-refresh mono" id="wnRefreshBtn" title="${this.escapeHtml(t('watchlistNews.refreshTitle', undefined, '手動重新整理'))}" aria-label="${this.escapeHtml(t('watchlistNews.refreshAria', undefined, '重新整理'))}">⟳</button>
+            <button type="button" class="wn-btn-close mono" id="wnCloseBtn" aria-label="${this.escapeHtml(t('watchlistNews.closeAria', undefined, '關閉'))}">×</button>
           </div>
         </header>
         <div class="wn-filters" id="wnFilters">
-          <div class="wn-filter-row" role="group" aria-label="市場與標的篩選">
-            <div class="wn-market-seg" role="group" aria-label="市場">
-              <button type="button" class="wn-seg-btn active" data-market="ALL">全部</button>
+          <div class="wn-filter-row" data-wn-row="market-symbol" role="group" aria-label="${this.escapeHtml(t('watchlistNews.filterMarketSymbolAria', undefined, '市場與標的篩選'))}">
+            <div class="wn-market-seg" role="group" aria-label="${this.escapeHtml(t('watchlistNews.marketAria', undefined, '市場'))}">
+              <button type="button" class="wn-seg-btn active" data-market="ALL">${this.escapeHtml(t('watchlistNews.marketAll', undefined, '全部'))}</button>
               <button type="button" class="wn-seg-btn" data-market="TW">TW</button>
               <button type="button" class="wn-seg-btn" data-market="TWO">TWO</button>
               <button type="button" class="wn-seg-btn" data-market="US">US</button>
               <button type="button" class="wn-seg-btn" data-market="JP">JP</button>
             </div>
-            <select class="wn-symbol-select mono" id="wnSymbolSelect" aria-label="自選股">
-              <option value="ALL">全部自選股</option>
+            <select class="wn-symbol-select mono" id="wnSymbolSelect" aria-label="${this.escapeHtml(t('watchlistNews.symbolAria', undefined, '自選股'))}">
+              <option value="ALL">${this.escapeHtml(t('watchlistNews.allSymbols', undefined, '全部自選股'))}</option>
             </select>
           </div>
-          <div class="wn-filter-row" role="group" aria-label="時間與重大事件">
-            <div class="wn-time-seg" role="group" aria-label="時間範圍">
+          <div class="wn-filter-row" data-wn-row="time-major" role="group" aria-label="${this.escapeHtml(t('watchlistNews.filterTimeMajorAria', undefined, '時間與重大事件'))}">
+            <div class="wn-time-seg" role="group" aria-label="${this.escapeHtml(t('watchlistNews.timeAria', undefined, '時間範圍'))}">
               <button type="button" class="wn-seg-btn" data-days="1">24h</button>
               <button type="button" class="wn-seg-btn" data-days="3">3d</button>
               <button type="button" class="wn-seg-btn active" data-days="7">7d</button>
             </div>
             <label class="wn-major-toggle">
               <input type="checkbox" id="wnMajorOnly" />
-              <span>僅看重大</span>
+              <span>${this.escapeHtml(t('watchlistNews.majorOnly', undefined, '僅看重大'))}</span>
             </label>
-            <span class="wn-matched-count mono" id="wnMatchedCount">0 則</span>
+            <span class="wn-matched-count mono" id="wnMatchedCount">${this.escapeHtml(t('watchlistNews.matchedCount', { count: 0 }, '0 則'))}</span>
           </div>
         </div>
         <div class="wn-status-pill-wrap">
           <button type="button" class="wn-status-pill" id="wnStatusPill" hidden>
             <span class="wn-status-dot" aria-hidden="true"></span>
-            <span class="wn-status-text mono" id="wnStatusText">部分來源降級</span>
+            <span class="wn-status-text mono" id="wnStatusText">${this.escapeHtml(t('watchlistNews.degradedDefault', undefined, '部分來源降級'))}</span>
             <span class="wn-status-chevron mono">▾</span>
           </button>
-          <div class="wn-degraded-popover" id="wnDegradedPopover" hidden role="dialog" aria-label="降級來源詳情">
+          <div class="wn-degraded-popover" id="wnDegradedPopover" hidden role="dialog" aria-label="${this.escapeHtml(t('watchlistNews.degradedPopoverAria', undefined, '降級來源詳情'))}">
             <div class="wn-degraded-list" id="wnDegradedList"></div>
-            <button type="button" class="wn-btn-retry mono" id="wnRetryDegraded">重試失敗來源</button>
+            <button type="button" class="wn-btn-retry mono" id="wnRetryDegraded">${this.escapeHtml(t('watchlistNews.retryFailed', undefined, '重試失敗來源'))}</button>
           </div>
         </div>
-        <div class="wn-list" id="wnList" role="feed" aria-label="新聞列表"></div>
+        <div class="wn-list" id="wnList" role="feed" aria-label="${this.escapeHtml(t('watchlistNews.listAria', undefined, '新聞列表'))}"></div>
         <div class="wn-empty" id="wnEmpty" hidden>
           <span class="wn-empty-text"></span>
-          <button type="button" class="wn-btn-retry mono" id="wnEmptyRetry">重新整理</button>
+          <button type="button" class="wn-btn-retry mono" id="wnEmptyRetry">${this.escapeHtml(t('watchlistNews.retryRefresh', undefined, '重新整理'))}</button>
         </div>
       `;
 
@@ -441,7 +551,7 @@
       if (!select) return;
       const watchlist = this._config.getWatchlist() || [];
       const currentValue = select.value;
-      select.innerHTML = '<option value="ALL">全部自選股</option>' +
+      select.innerHTML = `<option value="ALL">${this.escapeHtml(t('watchlistNews.allSymbols', undefined, '全部自選股'))}</option>` +
         watchlist.map(it => `<option value="${this.escapeHtml(it.symbol)}">${this.escapeHtml(it.symbol)}</option>`).join('');
       if ([...select.options].some(o => o.value === currentValue)) {
         select.value = currentValue;
@@ -544,6 +654,8 @@
         this._state.stale = Boolean(data.stale);
         this._state.partialFailure = Boolean(data.partialFailure);
         this._state.degradedSources = data.degradedSources || [];
+        this._state.staleSymbols = data.staleSymbols || [];
+        this._state.cacheAgeSec = Number(data.cacheAgeSec) || 0;
         this._state.count24h = Number(data.count24h) || 0;
         this._state.error = null;
 
@@ -581,21 +693,32 @@
     },
 
     _renderHeader() {
-      const { updatedAtEl, statusPill, statusTextEl, degradedPopover } = this._elements;
-      const { updatedAt, stale, partialFailure, degradedSources, count24h } = this._state;
+      const { updatedAtEl, statusPill, statusTextEl } = this._elements;
+      const { updatedAt, stale, partialFailure, degradedSources } = this._state;
 
       if (updatedAtEl) {
-        updatedAtEl.textContent = updatedAt ? `上次更新 ${new Date(updatedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}` : '尚未載入';
+        if (updatedAt) {
+          const timeStr = new Date(updatedAt).toLocaleTimeString(getLocaleTag(), { hour: '2-digit', minute: '2-digit' });
+          updatedAtEl.textContent = t('watchlistNews.lastUpdated', { time: timeStr }, `上次更新 ${timeStr}`);
+        } else {
+          updatedAtEl.textContent = t('watchlistNews.notLoaded', undefined, '尚未載入');
+        }
       }
 
       const isDegraded = stale || partialFailure;
       if (statusPill) {
         statusPill.hidden = !isDegraded;
         if (isDegraded) {
+          const unknownLabel = t('watchlistNews.unknownSource', undefined, '未知');
+          const sep = getLocaleTag() === 'en-US' ? ', ' : '、';
           const srcNames = [...new Set((degradedSources || []).map(s =>
-            typeof s === 'string' ? (s.split(':')[0] || '未知') : (s.source || s.market || '未知')
-          ))].join('、');
-          statusTextEl.textContent = srcNames ? `部分來源降級：${srcNames}` : '部分來源降級';
+            typeof s === 'string' ? (s.split(':')[0] || unknownLabel) : (s.source || s.market || unknownLabel)
+          ))].join(sep);
+          statusTextEl.textContent = srcNames
+            ? t('watchlistNews.degradedWithNames', { names: srcNames }, `部分來源降級：${srcNames}`)
+            : (stale
+                ? t('watchlistNews.staleCache', undefined, '使用快取資料')
+                : t('watchlistNews.degradedDefault', undefined, '部分來源降級'));
         }
       }
     },
@@ -612,21 +735,48 @@
     },
 
     _renderDegradedPopover() {
-      const { degradedListEl } = this._elements;
-      const { degradedSources } = this._state;
+      const { degradedListEl, retryDegradedBtn } = this._elements;
+      const { degradedSources, staleSymbols, cacheAgeSec } = this._state;
       if (!degradedListEl) return;
 
-      if (!Array.isArray(degradedSources) || !degradedSources.length) {
-        degradedListEl.innerHTML = '<div class="wn-degraded-item">無降級來源資訊</div>';
+      if (Array.isArray(degradedSources) && degradedSources.length) {
+        if (retryDegradedBtn) {
+          retryDegradedBtn.hidden = false;
+          retryDegradedBtn.textContent = t('watchlistNews.retryFailed', undefined, '重試失敗來源');
+        }
+      } else {
+        // No per-source failure note available: explain WHY the data may be
+        // outdated instead of showing the useless 「無降級來源資訊」 placeholder.
+        if (retryDegradedBtn) {
+          retryDegradedBtn.hidden = false;
+          retryDegradedBtn.textContent = t('watchlistNews.retryRefresh', undefined, '重新整理');
+        }
+        const detail = describeStaleState({ staleSymbols, cacheAgeSec });
+        if (!detail.hasDetail) {
+          degradedListEl.innerHTML = `<div class="wn-degraded-item">${this.escapeHtml(t('watchlistNews.noDegradedInfo', undefined, '無降級來源資訊'))}</div>`;
+          return;
+        }
+        degradedListEl.innerHTML = `
+        <div class="wn-degraded-item">
+          <span class="wn-degraded-source">${this.escapeHtml(detail.headline)}</span>
+          ${detail.symbols
+            ? `<span class="wn-degraded-symbols mono">${this.escapeHtml(detail.symbolsLabel)}：${this.escapeHtml(detail.symbols)}</span>`
+            : ''}
+          ${detail.age ? `<span class="wn-degraded-reason mono">${this.escapeHtml(detail.age)}</span>` : ''}
+        </div>
+      `;
         return;
       }
+
+      const unknownLabel = t('watchlistNews.unknownSource', undefined, '未知');
+      const timeoutLabel = t('watchlistNews.timeoutFail', undefined, '逾時/失敗');
 
       degradedListEl.innerHTML = degradedSources.map(src => {
         if (typeof src === 'string') {
           const parts = src.split(':');
-          const source = parts[0] || '未知';
+          const source = parts[0] || unknownLabel;
           const sym = parts[1] || '';
-          const reason = parts.slice(2).join(':') || '逾時/失敗';
+          const reason = parts.slice(2).join(':') || timeoutLabel;
           return `
             <div class="wn-degraded-item">
               <span class="wn-degraded-source mono">${this.escapeHtml(source)}</span>
@@ -637,9 +787,9 @@
         }
         return `
           <div class="wn-degraded-item">
-            <span class="wn-degraded-source mono">${this.escapeHtml(src.source || src.market || '未知')}</span>
+            <span class="wn-degraded-source mono">${this.escapeHtml(src.source || src.market || unknownLabel)}</span>
             <span class="wn-degraded-symbols mono">${this.escapeHtml((src.symbols || []).join(', '))}</span>
-            <span class="wn-degraded-reason mono">${this.escapeHtml(src.reason || '逾時/失敗')}</span>
+            <span class="wn-degraded-reason mono">${this.escapeHtml(src.reason || timeoutLabel)}</span>
           </div>
         `;
       }).join('');
@@ -661,16 +811,19 @@
       if (!filtered.length) {
         list.innerHTML = '';
         emptyEl.hidden = false;
-        let msg = '此條件下無符合新聞';
-        if ((this._config.getWatchlist() || []).length === 0) msg = '尚無自選股';
-        else if (this._state.error) msg = '暫時無法取得新聞';
+        let msg = t('watchlistNews.emptyFiltered', undefined, '此條件下無符合新聞');
+        if ((this._config.getWatchlist() || []).length === 0) {
+          msg = t('watchlistNews.emptyNoWatchlist', undefined, '尚無自選股');
+        } else if (this._state.error) {
+          msg = t('watchlistNews.emptyError', undefined, '暫時無法取得新聞');
+        }
         emptyTextEl.textContent = msg;
-        this._elements.countBadge.textContent = '0 則';
+        this._elements.countBadge.textContent = t('watchlistNews.matchedCount', { count: 0 }, '0 則');
         return;
       }
 
       emptyEl.hidden = true;
-      this._elements.countBadge.textContent = `${filtered.length} 則`;
+      this._elements.countBadge.textContent = t('watchlistNews.matchedCount', { count: filtered.length }, `${filtered.length} 則`);
 
       list.innerHTML = filtered.map((it, idx) => this._renderRow(it, idx, nowMs, activeSymbol, expandedId, summaryCache)).join('');
 
@@ -736,7 +889,7 @@
       const isExpanded = expandedId === id;
       const isMajor = Boolean(item.isMajor);
       const symbols = Array.isArray(item.symbols) && item.symbols.length ? item.symbols : [item.symbol].filter(Boolean);
-      const relTime = this.formatRelativeTime(item.publishedAt, nowMs);
+      const relTime = this.formatRelativeTime(item.publishedAt, nowMs, t);
       const cache = summaryCache.get(id) || {};
       const showOriginal = cache.showOriginal !== false; // default to original
 
@@ -744,7 +897,7 @@
       const isoDatetime = Number.isFinite(pubMs) ? new Date(pubMs).toISOString() : '';
       let rowHtml = `
         <article class="wn-row${isMajor ? ' is-major' : ''}" data-news-id="${this.escapeHtml(id)}">
-          <time class="wn-time mono" datetime="${this.escapeHtml(isoDatetime)}">${relTime}</time>
+          <time class="wn-time mono" datetime="${this.escapeHtml(isoDatetime)}">${this.escapeHtml(relTime)}</time>
           <div class="wn-tags">
       `;
 
@@ -755,7 +908,10 @@
       });
 
       // Event tag (major)
-      const eventText = item.eventLabel || item.eventType;
+      const eventKey = item.eventType ? EVENT_TYPE_KEYS[String(item.eventType).toLowerCase()] : null;
+      const eventText = eventKey
+        ? t(eventKey, undefined, item.eventLabel || item.eventType)
+        : (item.eventLabel || item.eventType);
       if (isMajor && eventText) {
         rowHtml += `<span class="wn-event-tag">${this.escapeHtml(eventText)}</span>`;
       }
@@ -770,7 +926,6 @@
       // Expanded detail
       if (isExpanded) {
         const summary = showOriginal ? (item.summary || '') : (cache.translatedText || '');
-        const isTranslated = !showOriginal && cache.translated;
         const fallbackReason = cache.fallbackReason;
         const srcs = Array.isArray(item.relatedSources) ? item.relatedSources : [];
         const safeUrl = this.sanitizeExternalUrl(item.url || item.link);
@@ -782,8 +937,8 @@
         rowHtml += `
           <div class="wn-detail" data-news-id="${this.escapeHtml(id)}">
             <div class="wn-detail-meta">
-              <span class="wn-publisher mono">${this.escapeHtml(item.publisher || '未知來源')}</span>
-              ${mergedSrcLabels ? `<span class="wn-sources mono">合併來源: ${mergedSrcLabels}</span>` : ''}
+              <span class="wn-publisher mono">${this.escapeHtml(item.publisher || t('watchlistNews.unknownPublisher', undefined, '未知來源'))}</span>
+              ${mergedSrcLabels ? `<span class="wn-sources mono">${this.escapeHtml(t('watchlistNews.mergedSources', { sources: '' }, '合併來源: '))}${mergedSrcLabels}</span>` : ''}
             </div>
             <div class="wn-summary-wrap">
               ${!item.isZhHant && cache.loading ? `
@@ -796,14 +951,14 @@
               ${!item.isZhHant ? `
                 <div class="wn-lang-toggle-wrap">
                   <button type="button" class="wn-lang-toggle mono" data-news-id="${this.escapeHtml(id)}">
-                    ${showOriginal ? '看翻譯' : '看原文'}
+                    ${this.escapeHtml(showOriginal ? t('watchlistNews.viewTranslated', undefined, '看翻譯') : t('watchlistNews.viewOriginal', undefined, '看原文'))}
                   </button>
                   ${fallbackReason ? `<span class="wn-fallback-notice mono">${this.escapeHtml(fallbackReason)}</span>` : ''}
                 </div>
               ` : ''}
             </div>
             ${safeUrl ? `
-              <a class="wn-btn-open mono" href="${safeUrl}" target="_blank" rel="noopener noreferrer" data-url="${safeUrl}">閱讀原文 ↗</a>
+              <a class="wn-btn-open mono" href="${safeUrl}" target="_blank" rel="noopener noreferrer" data-url="${safeUrl}">${this.escapeHtml(t('watchlistNews.openOriginal', undefined, '閱讀原文 ↗'))}</a>
             ` : ''}
           </div>
         `;
@@ -839,10 +994,10 @@
           cache.showOriginal = false;
           cache.fallbackReason = data.fallbackReason || null;
         } else {
-          cache.fallbackReason = data.fallbackReason || '翻譯暫時不可用，顯示原文';
+          cache.fallbackReason = data.fallbackReason || t('watchlistNews.translateUnavailable', undefined, '翻譯暫時不可用，顯示原文');
         }
       } catch (err) {
-        cache.fallbackReason = '翻譯請求失敗，顯示原文';
+        cache.fallbackReason = t('watchlistNews.translateFailed', undefined, '翻譯請求失敗，顯示原文');
       } finally {
         cache.loading = false;
         this._state.summaryCache.set(newsId, cache);
@@ -854,7 +1009,11 @@
     destroy() {
       if (this._pollTimer) clearInterval(this._pollTimer);
       if (this._bootPreloadTimer) clearTimeout(this._bootPreloadTimer);
-      this._elements.drawer.innerHTML = '';
+      if (this._langUnsub) {
+        this._langUnsub();
+        this._langUnsub = null;
+      }
+      if (this._elements.drawer) this._elements.drawer.innerHTML = '';
       this._elements = {};
       this._config = {};
     }

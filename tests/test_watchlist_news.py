@@ -305,6 +305,122 @@ class WatchlistNewsTests(unittest.TestCase):
         self.assertEqual(len(result["items"]), 1)
         self.assertEqual(result["items"][0]["title"], "Stale News")
 
+    def test_build_watchlist_news_no_news_is_not_stale(self):
+        """A symbol whose sources legitimately return zero articles must NOT
+        be flagged stale/degraded (the permanent-pill bug, e.g. 00687B.TWO)."""
+        watchlist_news.clear_news_caches()
+
+        watchlist = [{"symbol": "00687B.TWO", "name": "00687B"}]
+
+        def yahoo_empty(sym, timeout=6.0):
+            return []
+
+        def rss_empty(sym, name, market, timeout=6.0):
+            return []
+
+        result = watchlist_news.build_watchlist_news(
+            watchlist, force_refresh=False, days=7,
+            yahoo_fetcher=yahoo_empty, rss_fetcher=rss_empty
+        )
+        self.assertFalse(result["stale"])
+        self.assertFalse(result["partialFailure"])
+        self.assertEqual(result["degradedSources"], [])
+        self.assertEqual(result["staleSymbols"], [])
+        self.assertEqual(result["cacheAgeSec"], 0)
+
+    def test_build_watchlist_news_stale_fallback_keeps_data_age(self):
+        """Stale fallback must keep the ORIGINAL data timestamp so the 2-hour
+        stale window expires (previously fetched_at was re-stamped = forever)."""
+        watchlist_news.clear_news_caches()
+
+        watchlist = [{"symbol": "2330.TW", "name": "台積電"}]
+        original_mono = time.monotonic() - 5000  # ~83 min old data
+        stale_articles = [{
+            "title": "Stale News", "summary": "Old", "url": "https://ex.com/stale",
+            "publisher": "Reuters", "publishedAt": time.time() - 3600,
+            "symbols": ["2330.TW"], "markets": ["TW"],
+        }]
+        with watchlist_news._symbol_cache_lock:
+            watchlist_news._symbol_news_cache["2330.TW"] = {
+                "fetched_mono": original_mono,
+                "fetched_at": original_mono,
+                "articles": stale_articles,
+                "degraded_sources": [],
+            }
+
+        def mock_fail(sym, timeout=6.0):
+            raise TimeoutError("upstream timeout")
+
+        def mock_rss_fail(sym, name, market, timeout=6.0):
+            raise TimeoutError("upstream timeout")
+
+        result = watchlist_news.build_watchlist_news(
+            watchlist, force_refresh=False, days=7,
+            yahoo_fetcher=mock_fail, rss_fetcher=mock_rss_fail
+        )
+        self.assertTrue(result["stale"])
+        self.assertEqual(result["staleSymbols"], ["2330.TW"])
+        self.assertIn("2330.TW", result["degradedSources"][0])
+        self.assertGreaterEqual(result["cacheAgeSec"], 4900)
+
+        # Cache entry keeps the real data age (data_at ≈ original) while
+        # fetched_at is re-stamped for TTL throttling.
+        with watchlist_news._symbol_cache_lock:
+            entry = watchlist_news._symbol_news_cache["2330.TW"]
+        self.assertLess(abs(entry["data_at"] - original_mono), 5)
+        self.assertAlmostEqual(entry["fetched_at"] - entry["data_at"], 5000, delta=30)
+
+        # A second request (within TTL) still reports stale because the data is
+        # older than NEWS_CACHE_TTL, and degradation info survives.
+        result2 = watchlist_news.build_watchlist_news(
+            watchlist, force_refresh=False, days=7,
+            yahoo_fetcher=mock_fail, rss_fetcher=mock_rss_fail
+        )
+        self.assertTrue(result2["stale"])
+        self.assertTrue(result2["partialFailure"])
+        self.assertGreaterEqual(result2["cacheAgeSec"], 4900)
+
+    def test_build_watchlist_news_cache_hit_keeps_degraded(self):
+        """A fresh TTL cache hit must not drop the degraded-source notes that
+        were recorded when the entry was fetched."""
+        watchlist_news.clear_news_caches()
+        watchlist = [{"symbol": "2330.TW", "name": "台積電"}]
+
+        def mock_yahoo_ok(sym, timeout=6.0):
+            return [{
+                "title": "Fresh", "summary": "S", "url": "https://ex.com/f",
+                "publisher": "Reuters", "publishedAt": time.time(),
+                "symbols": [sym], "markets": ["TW"],
+            }]
+
+        def mock_rss_down(sym, name, market, timeout=6.0):
+            raise watchlist_news.NewsSourceError("rss fetch/parse failed: timeout")
+
+        result1 = watchlist_news.build_watchlist_news(
+            watchlist, force_refresh=False, days=7,
+            yahoo_fetcher=mock_yahoo_ok, rss_fetcher=mock_rss_down
+        )
+        result2 = watchlist_news.build_watchlist_news(
+            watchlist, force_refresh=False, days=7,
+            yahoo_fetcher=mock_yahoo_ok, rss_fetcher=mock_rss_down
+        )
+        self.assertTrue(result1["partialFailure"])
+        self.assertTrue(result2["partialFailure"], "cache hit dropped degraded info")
+        self.assertEqual(result1["degradedSources"], result2["degradedSources"])
+        self.assertFalse(result2["stale"])  # data is fresh, only RSS degraded
+
+    def test_fetch_symbol_news_all_sources_records_unreachable_sources(self):
+        """Production fetchers now raise NewsSourceError when a source is
+        unreachable, so both failures show up in degradedSources."""
+        with patch.object(watchlist_news, "_http_json", side_effect=OSError("no route")):
+            with patch.object(watchlist_news, "_http_get", side_effect=OSError("no route")):
+                articles, degraded = watchlist_news._fetch_symbol_news_all_sources(
+                    "2330.TW", "台積電", "TW", timeout=1.0
+                )
+        self.assertEqual(articles, [])
+        self.assertEqual(len(degraded), 2)
+        self.assertTrue(all(d.startswith(("yahoo:2330.TW:", "rss:2330.TW:")) for d in degraded))
+
     def test_build_watchlist_news_new_symbol_triggers_fetch(self):
         """Adding a new symbol to watchlist_items triggers immediate fetch."""
         watchlist_news.clear_news_caches()

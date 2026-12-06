@@ -53,6 +53,16 @@ MAINSTREAM_PUBLISHERS = frozenset({
 # Thread-safe In-memory Caches
 # ──────────────────────────────────────────────────────────────────────────────
 
+class NewsSourceError(Exception):
+    """Raised when a news source cannot be reached or parsed at all.
+
+    Distinct from "the source answered but has zero articles" — that is a
+    legitimate empty result, not degradation. ``_fetch_symbol_news_all_sources``
+    converts this into a degradedSources entry so the UI can explain why the
+    data it is showing came from cache.
+    """
+
+
 _symbol_news_cache: dict[str, dict] = {}
 _symbol_cache_lock = threading.Lock()
 
@@ -62,6 +72,20 @@ _translation_lock = threading.Lock()
 
 def _now() -> float:
     return time.monotonic()
+
+
+def _data_wall(cached: dict | None, data_mono: float, now_mono: float) -> float:
+    """Wall-clock timestamp of the articles held in a cache entry.
+
+    Falls back to estimating the wall clock from the monotonic data age, so
+    cache entries written before ``data_wall`` existed still report a sane age
+    (and a monotonic-clock reset can't resurrect stale "fresh" data).
+    """
+    if cached:
+        wall = cached.get("data_wall")
+        if isinstance(wall, (int, float)) and wall > 0:
+            return float(wall)
+    return time.time() - max(0.0, now_mono - data_mono)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -517,8 +541,12 @@ def fetch_yahoo_symbol_news(symbol: str, timeout: float = 6.0) -> list[dict]:
         except Exception as e:
             last_err = e
             continue
-    # All hosts failed
-    return []
+    # All hosts failed — a real degradation signal (an empty-but-successful
+    # answer is NOT an error), so callers can record it in degradedSources.
+    raise NewsSourceError(
+        f"yahoo unreachable via {len(YAHOO_NEWS_HOSTS)} hosts"
+        + (f" (last: {type(last_err).__name__})" if last_err else "")
+    ) from last_err
 
 
 def fetch_google_news_rss(symbol: str, name: str, market: str, timeout: float = 6.0) -> list[dict]:
@@ -573,8 +601,8 @@ def fetch_google_news_rss(symbol: str, name: str, market: str, timeout: float = 
                 "markets": [market],
             })
         return articles
-    except Exception:
-        return []
+    except Exception as e:
+        raise NewsSourceError(f"rss fetch/parse failed: {type(e).__name__}") from e
 
 
 def _is_predominantly_zh_hant(text: str) -> bool:
@@ -667,6 +695,13 @@ def translate_to_zh_hant(
 # Use-case Entrypoints
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _source_error_reason(e: Exception) -> str:
+    """Human-readable reason for a degraded source entry."""
+    if isinstance(e, NewsSourceError):
+        return str(e.args[0]) if e.args and isinstance(e.args[0], str) else "unavailable"
+    return type(e).__name__
+
+
 def _fetch_symbol_news_all_sources(
     symbol: str,
     name: str,
@@ -690,7 +725,7 @@ def _fetch_symbol_news_all_sources(
             art["markets"] = [market]
         articles.extend(yahoo_articles)
     except Exception as e:
-        degraded.append(f"yahoo:{symbol}:{type(e).__name__}")
+        degraded.append(f"yahoo:{symbol}:{_source_error_reason(e)}")
 
     # Google News RSS
     try:
@@ -700,7 +735,7 @@ def _fetch_symbol_news_all_sources(
             art["markets"] = [market]
         articles.extend(rss_articles)
     except Exception as e:
-        degraded.append(f"rss:{symbol}:{type(e).__name__}")
+        degraded.append(f"rss:{symbol}:{_source_error_reason(e)}")
 
     return articles, degraded
 
@@ -728,8 +763,10 @@ def build_watchlist_news(
             "updatedAt": datetime.now(timezone.utc).isoformat(),
             "cacheTtlSec": int(NEWS_CACHE_TTL),
             "stale": False,
+            "staleSymbols": [],
             "partialFailure": False,
             "degradedSources": [],
+            "cacheAgeSec": 0,
             "count24h": 0,
             "totalCount": 0,
             "items": [],
@@ -750,9 +787,12 @@ def build_watchlist_news(
     all_articles = []
     all_degraded = []
     stale_any = False
+    stale_symbols: list[str] = []       # symbols currently serving stale data
+    served_data_walls: list[float] = []  # wall-clock fetch time of served data
+    served_results: list[dict] = []      # per-symbol results for staleness checks
 
     # Fetch per symbol concurrently
-    def fetch_one(item: dict) -> tuple[str, list[dict], list[str], bool]:
+    def fetch_one(item: dict) -> dict:
         sym = item.get("symbol", "").strip()
         name = item.get("name", sym).strip()
         mkt = infer_market(sym)
@@ -763,20 +803,43 @@ def build_watchlist_news(
             cached = _symbol_news_cache.get(cache_key)
 
         if cached and not force_refresh and now - cached["fetched_at"] < NEWS_CACHE_TTL:
-            # Fresh cache hit
-            return cache_key, cached["articles"], [], False
+            # Fresh cache hit. Keep the degraded-source notes recorded when the
+            # entry was fetched, otherwise data cached during a degraded fetch
+            # would silently lose its degradation info (pill/popover went blank).
+            return {
+                "cache_key": cache_key,
+                "articles": cached["articles"],
+                "degraded": list(cached.get("degraded_sources") or []),
+                "is_stale": False,
+                "data_wall": _data_wall(cached, cached.get("data_at", cached["fetched_at"]), now),
+            }
 
         # Need to fetch (either no cache, stale, or force_refresh)
         articles, degraded = _fetch_symbol_news_all_sources(
             sym, name, mkt, yahoo_fetcher=yahoo_fetcher, rss_fetcher=rss_fetcher
         )
 
+        # Two independent clocks per cache entry:
+        #   fetched_at — last *attempt* time, drives NEWS_CACHE_TTL so a dead
+        #                upstream isn't hammered on every request.
+        #   data_at    — when the articles we serve were actually retrieved,
+        #                drives NEWS_STALE_MAX_AGE and the "how old" hint.
+        # Previously a stale fallback re-stamped fetched_at with "now", which
+        # permanently reset the data age: the stale pill never expired and the
+        # UI could never tell the data was old.
+        data_mono, data_wall = now, time.time()
         is_stale = False
-        if not articles and cached and now - cached["fetched_at"] < NEWS_STALE_MAX_AGE:
-            # Use stale cache
+        cached_articles = (cached or {}).get("articles") or []
+        cached_data_at = (cached or {}).get("data_at", (cached or {}).get("fetched_at", now))
+        if not articles and cached and cached_articles and (now - cached_data_at) < NEWS_STALE_MAX_AGE:
+            # Live fetch failed but we still have real articles for this symbol:
+            # serve the stale cache and KEEP the original data timestamp so the
+            # 2-hour stale window can expire on its own.
             articles = cached["articles"]
             is_stale = True
-            degraded = cached.get("degraded_sources", []) + degraded
+            data_mono = cached.get("data_at", cached["fetched_at"])
+            data_wall = _data_wall(cached, data_mono, now)
+            degraded = list(cached.get("degraded_sources") or []) + degraded
             # Stale articles were already title-translated when first cached;
             # mark them so the batch-translate step below skips re-translation
             # (avoids an unnecessary upstream call during a degraded refresh).
@@ -784,28 +847,47 @@ def build_watchlist_news(
                 if isinstance(art, dict):
                     art["_titleTranslated"] = True
 
-        # Update cache
+        # Update cache: fetched_at is re-stamped (TTL throttle), data_at is NOT
+        # when we are serving stale data.
         with _symbol_cache_lock:
             _symbol_news_cache[cache_key] = {
                 "fetched_mono": now,
                 "fetched_at": now,
+                "data_at": data_mono,
+                "data_wall": data_wall,
                 "articles": articles,
                 "degraded_sources": degraded,
             }
 
-        return cache_key, articles, degraded, is_stale
+        return {
+            "cache_key": cache_key,
+            "articles": articles,
+            "degraded": degraded,
+            "is_stale": is_stale,
+            "data_wall": data_wall,
+        }
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as executor:
         futures = [executor.submit(fetch_one, item) for item in filtered_items]
         for fut in concurrent.futures.as_completed(futures):
             try:
-                _, articles, degraded, is_stale = fut.result()
-                all_articles.extend(articles)
-                all_degraded.extend(degraded)
-                if is_stale:
-                    stale_any = True
+                res = fut.result()
+                all_articles.extend(res["articles"])
+                all_degraded.extend(res["degraded"])
+                served_data_walls.append(res["data_wall"])
+                served_results.append(res)
             except Exception as e:
                 all_degraded.append(f"executor:{type(e).__name__}")
+
+    # A symbol counts as "stale" when a live fetch failed and we fell back to
+    # cache, or when the data we serve is older than the fresh TTL (e.g. a TTL
+    # cache hit on data fetched more than NEWS_CACHE_TTL ago).
+    now_wall = time.time()
+    for res in served_results:
+        data_age = now_wall - res["data_wall"]
+        if res["is_stale"] or data_age > NEWS_CACHE_TTL:
+            stale_any = True
+            stale_symbols.append(res["cache_key"])
 
     # Filter by time window
     all_articles = [a for a in all_articles if a.get("publishedAt") and a["publishedAt"] >= cutoff_ts]
@@ -845,14 +927,19 @@ def build_watchlist_news(
     # Build response
     partial_failure = len(all_degraded) > 0
     updated_at = datetime.now(timezone.utc).isoformat()
+    # Age of the OLDEST data actually served (0 = everything is fresh), so the
+    # UI can explain "this is from N-minute-old cache" instead of a bare pill.
+    cache_age_sec = int(max(0, now_wall - min(served_data_walls))) if served_data_walls else 0
 
     return {
         "ok": True,
         "updatedAt": updated_at,
         "cacheTtlSec": int(NEWS_CACHE_TTL),
         "stale": stale_any,
+        "staleSymbols": sorted(set(stale_symbols)),
         "partialFailure": partial_failure,
         "degradedSources": list(dict.fromkeys(all_degraded))[:20],  # dedupe, cap
+        "cacheAgeSec": cache_age_sec,
         "count24h": count24h,
         "totalCount": len(merged),
         "items": merged,

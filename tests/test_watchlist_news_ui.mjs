@@ -27,7 +27,8 @@ const {
   filterAndCapNewsItems,
   formatRelativeTime,
   sanitizeExternalUrl,
-  escapeHtml
+  escapeHtml,
+  describeStaleState
 } = sandbox.WatchlistNews;
 
 const NOW = Date.parse('2026-12-05T12:00:00Z');
@@ -132,4 +133,27 @@ test('escapeHtml neutralizes script payloads', () => {
   );
   assert.equal(escapeHtml("a & b 'c'"), 'a &amp; b &#39;c&#39;');
   assert.equal(escapeHtml(null), '');
+});
+
+test('describeStaleState explains stale cache instead of an empty placeholder', () => {
+  const detail = describeStaleState({ staleSymbols: ['2330.TW', '00687B.TWO'], cacheAgeSec: 5000 });
+  assert.equal(detail.hasDetail, true);
+  assert.equal(detail.symbols, '2330.TW, 00687B.TWO');
+  assert.equal(detail.age, '約 83 分鐘前的資料');
+  assert.ok(detail.headline.length > 0);
+  assert.ok(detail.symbolsLabel.length > 0);
+});
+
+test('describeStaleState reports no detail when nothing is stale', () => {
+  assert.equal(describeStaleState({}).hasDetail, false);
+  assert.equal(describeStaleState({ staleSymbols: [], cacheAgeSec: 0 }).hasDetail, false);
+  assert.equal(describeStaleState(null).hasDetail, false);
+});
+
+test('describeStaleState uses the injected translation function', () => {
+  const tFn = (key, vars) => `X:${key}:${JSON.stringify(vars || {})}`;
+  const detail = describeStaleState({ staleSymbols: ['NVDA'], cacheAgeSec: 120 }, tFn);
+  assert.equal(detail.headline, 'X:watchlistNews.staleHeadline:{}');
+  assert.equal(detail.age, 'X:watchlistNews.staleAge:{"minutes":2}');
+  assert.equal(detail.symbols, 'NVDA');
 });
