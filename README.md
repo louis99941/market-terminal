@@ -140,22 +140,14 @@ python server.py --port 4173
 </p>
 
 <p align="center">
-  <a href="https://github.com/ricky5932TW/market-terminal">
-    <img src="https://github-readme-stats.vercel.app/api/pin/?username=ricky5932TW&repo=market-terminal&theme=tokyonight&hide_border=true" alt="market-terminal GitHub repository card" />
-  </a>
-  <img src="https://github-readme-stats.vercel.app/api/top-langs/?username=ricky5932TW&layout=compact&theme=tokyonight&hide_border=true" alt="GitHub account language distribution" />
-</p>
-
-<p align="center">
-  <b>專案貢獻者</b><br />
   <a href="https://github.com/ricky5932TW/market-terminal/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=ricky5932TW/market-terminal" alt="market-terminal contributors" />
+    <img src="https://img.shields.io/badge/Contributors-GitHub%20Insights-181717?logo=github&style=for-the-badge" alt="查看 GitHub 貢獻者" />
   </a>
-</p>
-
-<p align="center">
   <a href="https://github.com/ricky5932TW/market-terminal/graphs/commit-activity">
-    <img src="https://github-readme-activity-graph.vercel.app/graph?username=ricky5932TW&theme=tokyo-night&hide_border=true&area=true" alt="GitHub contribution activity graph" />
+    <img src="https://img.shields.io/badge/Commit%20Activity-GitHub%20Insights-181717?logo=github&style=for-the-badge" alt="查看 GitHub 提交節奏" />
+  </a>
+  <a href="https://github.com/ricky5932TW/market-terminal/stargazers">
+    <img src="https://img.shields.io/badge/Stargazers-GitHub%20Insights-181717?logo=github&style=for-the-badge" alt="查看 GitHub Stargazers" />
   </a>
 </p>
 
