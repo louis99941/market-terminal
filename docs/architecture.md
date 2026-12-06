@@ -16,11 +16,13 @@ flowchart TB
         CHARTS["charts.js (Lightweight Charts + Pine 疊加層)"]
         DATA["data.js (指標計算 + 本地 GBM MC)"]
         PF["portfolio-engine.js + portfolio-ui.js"]
+        NEWSUI["watchlist-news.js (新聞抽屜 / 篩選 / 翻譯)"]
     end
 
     subgraph Core["零依賴核心伺服器 (server.py :4173)"]
         HTTP["DualStackServer (ThreadingHTTPServer)"]
-        PROXY["Yahoo / FinMind / FINRA / 財政部 / CNN / ocmacro 代理 + TTL 快取"]
+        PROXY["Yahoo / Google News / FinMind / FINRA / 財政部 / CNN / ocmacro 代理"]
+        NEWS["watchlist_news.py (新聞彙整 / 去重 / 記憶體快取)"]
         FIB["compute_fib_entry_local()"]
         PERSIST["JSON 持久化 (watchlist / portfolio_ledger / saved_state)"]
     end
@@ -34,6 +36,8 @@ flowchart TB
 
     Browser <-->|"REST + SSE"| HTTP
     HTTP --> PROXY
+    HTTP --> NEWS
+    NEWS --> PROXY
     HTTP --> FIB
     HTTP --> PERSIST
     HTTP <-->|"可選代理 (:8000)"| GW
@@ -49,6 +53,7 @@ flowchart TB
 ```text
 market-terminal/
 ├── server.py                         # 零依賴主伺服器（靜態檔案 + API 代理 + 子程序管理）
+├── watchlist_news.py                 # 自選股新聞彙整、去重、事件分類、翻譯與記憶體快取
 ├── start.bat / start.sh              # Mode A：純終端一鍵啟動腳本
 ├── start_models.bat / start_models.sh # Mode B：終端 + 4 模型 AI 引擎一鍵啟動腳本
 ├── scripts/
@@ -62,7 +67,12 @@ market-terminal/
 │   ├── data.js
 │   ├── portfolio-engine.js
 │   ├── portfolio-ui.js
+│   ├── watchlist-news.js             # 自選股重大新聞抽屜與純邏輯 helpers
 │   └── vendor/lightweight-charts.standalone.production.js
+├── tests/
+│   ├── test_watchlist_news.py        # 39 個 Python 單元測試
+│   ├── test_watchlist_news_ui.mjs    # 7 個 Node 純邏輯測試
+│   └── verify_ui.js                  # HTML / JS / CSS 接線驗證
 ├── forecast_engine/                  # 可選 QuantGlass 4 模型引擎
 │   ├── gateway/                      # FastAPI Gateway (:8000)
 │   ├── workers/                      # trainable (:8002) / kronos (:8004) / autogluon (:8006)
@@ -122,3 +132,5 @@ market-terminal/
 | `watchlist.json` | 新增或刪除自選股時 | 自選股代碼與顯示名稱陣列 |
 | `portfolio_ledger.json` | 編輯持股、現金或刷新報價快照時 | 多市場持股、現金、報價快取、設定與每日淨值歷史 |
 | `saved_state.json` | 點擊「儲存狀態」或按 `Ctrl+S` 時 | 主題、K 棒設定、指標開關、參數與手動畫線 |
+
+自選股新聞與翻譯結果不寫入上述檔案。`watchlist_news.py` 僅以 thread-safe 記憶體快取保存每檔新聞（12 分鐘新鮮、最多 2 小時舊資料保留）與成功翻譯（12 小時、最多 2,000 筆），伺服器重新啟動後即清空。

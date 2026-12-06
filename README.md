@@ -114,6 +114,7 @@ python server.py --port 4173
 3. **跨資產與總經監控（每 10 分鐘自動整理）**
    - **即時總經儀表板**：整合 CNN 恐懼與貪婪指數、Fed 鷹鴿指數（ocmacro）、美國財政部 10Y-2Y 利差、USD/TWD 匯率與 OpenRouter 全球週 Token 用量，支援點擊展開歷史與一／二階導數深度檢視。
    - **10 分鐘自動刷新**：前端每 10 分鐘自動同步跨資產報價條、總經指標、自選股、當前標的日／週 K 線（保留縮放視角與畫線）及投資組合持股報價。
+   - **自選股重大新聞**：左側自選股標題列新增「重大新聞」抽屜，彙整 Yahoo Finance 與 Google News 新聞、跨來源去重與主流媒體優先排序，支援市場／個股／時間範圍／重大事件篩選、免費即時翻譯與降級來源提示（使用方式見 [自選股重大新聞](docs/watchlist-news.md)）。
    - **雙欄 K 線與十字線連動**：日K 搭配週K／月K 支援 **`垂直連動`**（日期對齊）與 **`水平連動`**（價位對齊）獨立開關，內建 MA、VMA、Bollinger Bands、VWAP、MACD、RSI，以及 LIQ（流動性掃單）、SR/VP（籌碼分佈與動態支撐壓力）、SMV（異常量能）、PE 估值反推與台／美股融資餘額。
 
 ---
@@ -123,8 +124,8 @@ python server.py --port 4173
 | 總覽終端：K 線 × 預測扇形區間 | 日 K 放大：多指標與開倉價網格 |
 | :---: | :---: |
 | ![總覽終端與預測上圖](docs/assets/screen-terminal-forecast.png) | ![日 K 放大與指標疊加](docs/assets/screen-kbar-zoom.png) |
-| **多市場艙位管理與再平衡試算** | **TradingView 配色 × 總經深度檢視** |
-| ![多市場投資組合管理](docs/assets/screen-portfolio.png) | ![總經指標深度檢視](docs/assets/screen-theme-macro.png) |
+| **多市場艙位管理與再平衡試算** | **自選股重大新聞 × 總經深度檢視** |
+| ![多市場投資組合管理](docs/assets/screen-portfolio.png) | ![自選股重大新聞抽屜](docs/assets/screen-watchlist-news.png) |
 
 ---
 
@@ -166,6 +167,7 @@ python server.py --port 4173
 2. **切換技術指標與畫線**：於日K／週K／月K 上方工具列開關 `MA`、`BB`、`VWAP`、`開倉價`、`預測`、`MACD`、`RSI`、`LIQ`、`SR/VP`、`SMV`、`PE`、`融資`，並使用左側繪圖列進行趨勢線、水平線、區間框與量測尺標註。
 3. **執行價格預測並上圖**：於右下預測面板選擇天期（`10D–90D`），點擊「執行」串流 QuantGlass 4 模型結果（離線時點擊 `MC` 切換本地 GBM 模擬），再開啟「上圖」即可於 K 線右側檢視分位數扇形區間。
 4. **管理多市場投資組合**：點擊左側欄「獨立記帳 / 投資組合」切換至記帳工作區（資料結構範例見 `examples/portfolio_ledger.example.json`），新增 `TW / TWO / US / JP` 持股與現金餘額、更新報價並檢視再平衡建議。
+5. **查看自選股重大新聞**：展開左側欄並切換至「自選股」頁籤，點擊標題列右側「重大新聞」開啟抽屜，可依市場、個股、`24h / 3d / 7d` 與重大事件篩選，並切換繁中翻譯與原文。
 
 ---
 
@@ -180,8 +182,9 @@ python server.py --port 4173
 | [更新日誌（CHANGELOG）](CHANGELOG.md) | 版本演進、功能新增與問題修復紀錄（文件站版：[docs/changelog.md](docs/changelog.md)） |
 | [預測引擎與開倉模型](docs/forecast-engine.md) | QuantGlass Gateway / Worker 架構、4 模型規格、SSE 串流協議、本地 GBM 蒙地卡羅與斐波那契開倉邏輯 |
 | [多市場獨立記帳與再平衡](docs/portfolio-management.md) | 帳本 Schema、跨市場幣別換算、目標權重偏離度、整股再平衡演算法與每日淨值快照 |
+| [自選股重大新聞](docs/watchlist-news.md) | Yahoo Finance / Google News 新聞彙整、跨來源去重、市場與重大事件篩選、繁中翻譯、快取與來源降級 |
 | [圖表系統與技術指標](docs/charting-and-indicators.md) | Lightweight Charts 雙欄聯動、內建指標與 Pine 風格疊加層（LIQ / SR/VP / SMV / PE / 融資）、繪圖工具與配色 |
-| [資料來源與 HTTP API 規格](docs/data-sources-and-api.md) | Yahoo Finance / 美國財政部 / FinMind / FINRA 等資料管線、TTL 快取與完整 REST / SSE API 參考 |
+| [資料來源與 HTTP API 規格](docs/data-sources-and-api.md) | Yahoo Finance / Google News / 美國財政部 / FinMind / FINRA 等資料管線、TTL 快取與完整 REST / SSE API 參考 |
 | [系統架構與部署指南](docs/architecture.md) | 零依賴後端、子程序生命週期、環境變數優先順序、啟動腳本與目錄結構 |
 
 ---

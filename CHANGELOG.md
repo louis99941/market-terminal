@@ -4,6 +4,19 @@
 
 ---
 
+## [2026-12-06]
+
+### Added
+- **自選股重大新聞抽屜**：新增 `watchlist_news.py` 與 `site/public/watchlist-news.js`，提供 `GET /api/watchlist/news` 與 `POST /api/watchlist/news/translate`。彙整 Yahoo Finance 與 Google News RSS、跨來源 URL／48 小時窗口內標題相似度去重、主流財經媒體優先排序與多語關鍵字重大事件分類，並支援市場／個股／時間窗／重大事件篩選、免費即時翻譯、12 分鐘新鮮快取與 2 小時逾時舊資料保留；來源失敗時顯示降級提示。
+- **測試**：新增 39 個 Python 單元測試與 7 個 Node 純邏輯測試（`tests/test_watchlist_news.py`、`tests/test_watchlist_news_ui.mjs`、`tests/verify_ui.js`）。
+- **Read the Docs 使用指南**：新增 `docs/watchlist-news.md`，同步更新首頁、API、架構、FAQ、圖表設定與文件站更新日誌。
+
+### Changed
+- **左側欄改為浮層抽屜**：固定在 30px 圖示列，展開時以 222px 抽屜浮出覆蓋圖表（含右側邊框與陰影），不再推擠主內容寬度。
+- **配色與 K 棒設定移至左側欄**：頂部工具列移除 `Bloomberg / TradingView / Binance / IBKR`、`綠漲紅跌 / 紅漲綠跌`、`實心 / 空心` 三組按鈕，改集中到左側欄「風格與 K 棒」頁籤（兩欄按鈕格），頂部僅保留十字線連動、狀態儲存與閃爍模式。
+
+---
+
 ## [2026-12-03]
 
 ### Added
