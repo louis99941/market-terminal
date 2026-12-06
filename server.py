@@ -3241,7 +3241,11 @@ class Handler(SimpleHTTPRequestHandler):
 
         article_id = str(payload.get("id") or "").strip()
         text = str(payload.get("text") or "").strip()
-        lang = str(payload.get("lang") or "auto").strip()
+        source_lang = str(
+            payload.get("sourceLang") or payload.get("source_lang") or payload.get("lang") or "auto"
+        ).strip()
+        if not source_lang or source_lang.lower() in ("zh-hant", "zh-tw", "zh_tw", "zh-hant-tw"):
+            source_lang = "auto"
 
         if not article_id:
             return self._json(400, {"ok": False, "error": "missing article id"})
@@ -3250,7 +3254,7 @@ class Handler(SimpleHTTPRequestHandler):
         if len(text) > 4000:
             return self._json(400, {"ok": False, "error": "text too long (max 4000 chars)"})
 
-        result = translate_article_summary(article_id, text, source_lang=lang)
+        result = translate_article_summary(article_id, text, source_lang=source_lang)
         return self._json(200, result)
 
     def do_GET(self):

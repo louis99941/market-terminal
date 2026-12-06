@@ -339,6 +339,7 @@ def deduplicate_and_merge_articles(articles: list[dict]) -> list[dict]:
         processed.append({
             "id": art.get("id") or hashlib.md5(norm_url.encode()).hexdigest()[:12] if norm_url else hashlib.md5(title.encode()).hexdigest()[:12],
             "title": title,
+            "titleOriginal": art.get("titleOriginal") or title,
             "summary": summary,
             "url": url,
             "normalized_url": norm_url,
@@ -431,9 +432,15 @@ def deduplicate_and_merge_articles(articles: list[dict]) -> list[dict]:
         # Event classification on primary
         is_major, event_label, event_type = classify_major_event(primary["title"], primary["summary"])
 
+        orig_title = primary.get("titleOriginal") or primary["title"]
+        is_zh_hant = _is_predominantly_zh_hant(orig_title) and (
+            not primary["summary"].strip() or _is_predominantly_zh_hant(primary["summary"])
+        )
+
         merged_card = {
             "id": primary["id"],
             "title": primary["title"],
+            "titleOriginal": orig_title,
             "summary": primary["summary"],
             "url": primary["url"],
             "publisher": primary["publisher"],
@@ -445,6 +452,7 @@ def deduplicate_and_merge_articles(articles: list[dict]) -> list[dict]:
             "eventType": event_type,
             "relatedSources": related_sources,
             "sourcePriority": primary["source_priority"],
+            "isZhHant": is_zh_hant,
             "_titleTranslated": primary.get("_titleTranslated", False),
         }
         merged.append(merged_card)
@@ -616,6 +624,14 @@ def _is_predominantly_zh_hant(text: str) -> bool:
     return zh_chars / total_chars > 0.5
 
 
+def _normalize_source_lang(source_lang: str) -> str:
+    """Normalize target-language mistakes (e.g. zh-Hant) to 'auto'."""
+    lang = (source_lang or "").strip()
+    if not lang or lang.lower() in ("zh-hant", "zh-tw", "zh_tw", "zh-hant-tw"):
+        return "auto"
+    return lang
+
+
 def translate_to_zh_hant(
     text: str,
     source_lang: str = "auto",
@@ -631,6 +647,8 @@ def translate_to_zh_hant(
     -> dict`` used for unit testing; when provided it replaces the network call
     (the zh-Hant short-circuit and cache lookup still apply).
     """
+    source_lang = _normalize_source_lang(source_lang)
+
     if not text or not text.strip():
         return {"translated": False, "text": text, "fallbackReason": "empty text"}
 
@@ -910,9 +928,12 @@ def build_watchlist_news(
             to_translate.append(art)
 
     def translate_art(art: dict) -> dict:
-        result = translate_fn(art["title"])
-        art["title"] = result["text"]
-        art["titleTranslated"] = result["translated"]
+        orig_title = art.get("titleOriginal") or art.get("title", "")
+        result = translate_fn(orig_title)
+        if result.get("translated") and result.get("text"):
+            art["titleOriginal"] = orig_title
+            art["title"] = result["text"]
+        art["titleTranslated"] = bool(result.get("translated"))
         art["titleFallbackReason"] = result.get("fallbackReason")
         return art
 
@@ -955,6 +976,7 @@ def translate_article_summary(
     """
     On-demand summary translation with cache lookup and graceful fallback.
     """
+    source_lang = _normalize_source_lang(source_lang)
     if not text or not text.strip():
         return {
             "ok": True,

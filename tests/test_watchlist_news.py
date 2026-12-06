@@ -577,6 +577,72 @@ class WatchlistNewsTests(unittest.TestCase):
         finally:
             watchlist_news._http_get = original_http_get
 
+    def test_build_watchlist_news_preserves_title_original_and_is_zh_hant(self):
+        """build_watchlist_news preserves titleOriginal for translated items and sets isZhHant accurately."""
+        watchlist_news.clear_news_caches()
+        now = time.time()
+        watchlist = [{"symbol": "NVDA", "name": "NVIDIA"}, {"symbol": "2330.TW", "name": "台積電"}]
+
+        def mock_yahoo(sym, timeout=6.0):
+            if sym == "NVDA":
+                return [{
+                    "title": "NVIDIA surges on AI demand",
+                    "summary": "",
+                    "url": "https://ex.com/nvda",
+                    "publisher": "Reuters",
+                    "publishedAt": now,
+                    "symbols": ["NVDA"],
+                    "markets": ["US"],
+                }]
+            return [{
+                "title": "台積電營收創新高",
+                "summary": "晶圓代工龍頭台積電公布最新月營收數據亮眼",
+                "url": "https://ex.com/tsmc",
+                "publisher": "經濟日報",
+                "publishedAt": now,
+                "symbols": ["2330.TW"],
+                "markets": ["TW"],
+            }]
+
+        def mock_rss(sym, name, market, timeout=6.0):
+            return []
+
+        def mock_translator(text, source_lang="auto", timeout=4.5):
+            return {"translated": True, "text": f"譯:{text}", "fallbackReason": None}
+
+        res = watchlist_news.build_watchlist_news(
+            watchlist, force_refresh=True, days=7,
+            yahoo_fetcher=mock_yahoo, rss_fetcher=mock_rss,
+            translator=mock_translator,
+        )
+        items_by_sym = {it["symbols"][0]: it for it in res["items"]}
+
+        nvda = items_by_sym["NVDA"]
+        self.assertEqual(nvda["title"], "譯:NVIDIA surges on AI demand")
+        self.assertEqual(nvda["titleOriginal"], "NVIDIA surges on AI demand")
+        self.assertFalse(nvda["isZhHant"])
+
+        tsmc = items_by_sym["2330.TW"]
+        self.assertEqual(tsmc["title"], "台積電營收創新高")
+        self.assertEqual(tsmc["titleOriginal"], "台積電營收創新高")
+        self.assertTrue(tsmc["isZhHant"])
+
+    def test_translate_article_summary_normalizes_target_lang_to_auto(self):
+        """Passing target lang like 'zh-Hant' as source_lang normalizes to 'auto'."""
+        watchlist_news.clear_news_caches()
+        captured = {}
+
+        def mock_translator(text, source_lang="auto", timeout=4.5):
+            captured["source_lang"] = source_lang
+            return {"translated": True, "text": "輝達大漲", "fallbackReason": None}
+
+        res = watchlist_news.translate_article_summary(
+            "art-norm", "NVIDIA rallies", source_lang="zh-Hant", translator=mock_translator
+        )
+        self.assertTrue(res["translated"])
+        self.assertEqual(res["text"], "輝達大漲")
+        self.assertEqual(captured["source_lang"], "auto")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

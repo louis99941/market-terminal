@@ -223,6 +223,50 @@
     };
   }
 
+  /**
+   * Resolve title/summary text and translation toggle state for a news item.
+   * Pure logic (no DOM) so it can be unit-tested.
+   */
+  function resolveNewsTextState(item, cache, isExpanded = false) {
+    const it = item || {};
+    const c = cache || {};
+    const hasSummary = Boolean((it.summary || '').trim());
+    const originalTitle = it.titleOriginal || it.title || '';
+    const translatedTitle = it.title || originalTitle;
+    const hasPreTranslatedTitle = Boolean(
+      it.titleOriginal && it.title && it.titleOriginal.trim() !== it.title.trim()
+    );
+    const originalSummary = hasSummary ? it.summary : originalTitle;
+    const translatedSummary = (c.translated && c.translatedText)
+      ? c.translatedText
+      : (!hasSummary && hasPreTranslatedTitle ? translatedTitle : '');
+    const hasTranslatedSummary = Boolean(translatedSummary);
+    const showOriginal = typeof c.showOriginal === 'boolean'
+      ? c.showOriginal
+      : !hasTranslatedSummary;
+    const displayTitle = (isExpanded && showOriginal) ? originalTitle : translatedTitle;
+    const displaySummary = showOriginal
+      ? originalSummary
+      : (translatedSummary || originalSummary);
+    const needsNetworkTranslation = !it.isZhHant
+      && !(c.loading || c.translated || c.attempted)
+      && (hasSummary || !hasPreTranslatedTitle);
+
+    return {
+      hasSummary,
+      originalTitle,
+      translatedTitle,
+      hasPreTranslatedTitle,
+      originalSummary,
+      translatedSummary,
+      hasTranslatedSummary,
+      showOriginal,
+      displayTitle,
+      displaySummary,
+      needsNetworkTranslation,
+    };
+  }
+
   // ============================================================
   // Drawer UI Controller
   // ============================================================
@@ -234,6 +278,7 @@
     sanitizeExternalUrl,
     escapeHtml,
     describeStaleState,
+    resolveNewsTextState,
 
     // State
     _state: {
@@ -863,10 +908,26 @@
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           const id = btn.dataset.newsId;
-          const cache = summaryCache.get(id);
-          if (cache) {
-            cache.showOriginal = !cache.showOriginal;
-            this._renderList(); // Re-render to show original/translated
+          const item = filtered.find(it => this._getItemId(it) === id)
+            || items.find(it => this._getItemId(it) === id);
+          if (!item) return;
+
+          let cache = summaryCache.get(id);
+          if (!cache) {
+            cache = { loading: false };
+            summaryCache.set(id, cache);
+          }
+          if (cache.loading) return;
+
+          const textState = this.resolveNewsTextState(item, cache, true);
+          if (!textState.showOriginal) {
+            cache.showOriginal = true;
+            this._renderList();
+          } else if (textState.hasTranslatedSummary) {
+            cache.showOriginal = false;
+            this._renderList();
+          } else {
+            this._ensureTranslation(id, item, { force: true });
           }
         });
       });
@@ -874,7 +935,7 @@
       // Trigger on-demand translation for expanded items
       if (expandedId) {
         const item = filtered.find(it => this._getItemId(it) === expandedId);
-        if (item && !item.isZhHant) {
+        if (item && this.resolveNewsTextState(item, summaryCache.get(expandedId), true).needsNetworkTranslation) {
           this._ensureTranslation(expandedId, item);
         }
       }
@@ -891,7 +952,8 @@
       const symbols = Array.isArray(item.symbols) && item.symbols.length ? item.symbols : [item.symbol].filter(Boolean);
       const relTime = this.formatRelativeTime(item.publishedAt, nowMs, t);
       const cache = summaryCache.get(id) || {};
-      const showOriginal = cache.showOriginal !== false; // default to original
+      const textState = this.resolveNewsTextState(item, cache, isExpanded);
+      const showOriginal = textState.showOriginal;
 
       const pubMs = toEpochMs(item.publishedAt);
       const isoDatetime = Number.isFinite(pubMs) ? new Date(pubMs).toISOString() : '';
@@ -918,14 +980,14 @@
 
       rowHtml += `
           </div>
-          <h3 class="wn-title">${this.escapeHtml(item.title || '')}</h3>
+          <h3 class="wn-title">${this.escapeHtml(textState.displayTitle)}</h3>
           <span class="wn-chevron mono">${isExpanded ? '▼' : '▶'}</span>
         </article>
       `;
 
       // Expanded detail
       if (isExpanded) {
-        const summary = showOriginal ? (item.summary || '') : (cache.translatedText || '');
+        const summary = textState.displaySummary;
         const fallbackReason = cache.fallbackReason;
         const srcs = Array.isArray(item.relatedSources) ? item.relatedSources : [];
         const safeUrl = this.sanitizeExternalUrl(item.url || item.link);
@@ -950,7 +1012,7 @@
               <div class="wn-summary-text ${!item.isZhHant && cache.loading ? 'hidden' : ''}">${this.escapeHtml(summary)}</div>
               ${!item.isZhHant ? `
                 <div class="wn-lang-toggle-wrap">
-                  <button type="button" class="wn-lang-toggle mono" data-news-id="${this.escapeHtml(id)}">
+                  <button type="button" class="wn-lang-toggle mono" data-news-id="${this.escapeHtml(id)}"${cache.loading ? ' disabled' : ''}>
                     ${this.escapeHtml(showOriginal ? t('watchlistNews.viewTranslated', undefined, '看翻譯') : t('watchlistNews.viewOriginal', undefined, '看原文'))}
                   </button>
                   ${fallbackReason ? `<span class="wn-fallback-notice mono">${this.escapeHtml(fallbackReason)}</span>` : ''}
@@ -972,9 +1034,20 @@
       this._renderList();
     },
 
-    async _ensureTranslation(newsId, item) {
+    async _ensureTranslation(newsId, item, { force = false } = {}) {
       const cache = this._state.summaryCache.get(newsId) || { loading: false };
-      if (cache.loading || cache.translated) return;
+      if (cache.loading) return;
+      if (!force && (cache.translated || cache.attempted)) return;
+
+      const sourceText = (item.summary && item.summary.trim())
+        ? item.summary
+        : (item.titleOriginal || item.title || '');
+      if (!sourceText.trim()) {
+        cache.attempted = true;
+        cache.showOriginal = true;
+        this._state.summaryCache.set(newsId, cache);
+        return;
+      }
 
       cache.loading = true;
       this._state.summaryCache.set(newsId, cache);
@@ -984,19 +1057,26 @@
         const res = await fetch('/api/watchlist/news/translate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: newsId, text: item.summary || item.title, lang: 'zh-Hant' })
+          body: JSON.stringify({ id: newsId, text: sourceText, sourceLang: 'auto' })
         });
         const data = await res.json().catch(() => ({}));
 
         if (data.ok && data.translated && data.text) {
           cache.translatedText = data.text;
           cache.translated = true;
+          cache.attempted = true;
           cache.showOriginal = false;
           cache.fallbackReason = data.fallbackReason || null;
         } else {
+          cache.translated = false;
+          cache.attempted = true;
+          cache.showOriginal = true;
           cache.fallbackReason = data.fallbackReason || t('watchlistNews.translateUnavailable', undefined, '翻譯暫時不可用，顯示原文');
         }
       } catch (err) {
+        cache.translated = false;
+        cache.attempted = true;
+        cache.showOriginal = true;
         cache.fallbackReason = t('watchlistNews.translateFailed', undefined, '翻譯請求失敗，顯示原文');
       } finally {
         cache.loading = false;
