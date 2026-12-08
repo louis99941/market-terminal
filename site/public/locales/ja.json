@@ -28,7 +28,7 @@
     "exportTitle": "状態JSONをエクスポート",
     "import": "インポート",
     "importTitle": "JSONから状態を読み込む",
-    "bossModeTitle": "プロターミナルリアルタイム報価点滅モード",
+    "bossModeTitle": "カフェモード: 画面を点滅させてプロ端末っぽく見せ、頻繁な気配値更新を装う（実質的な意味はなし）",
     "greenUp": "緑上昇・赤下落",
     "redUp": "赤上昇・緑下落",
     "solid": "実体",

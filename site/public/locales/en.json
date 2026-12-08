@@ -28,7 +28,7 @@
     "exportTitle": "Export state JSON",
     "import": "Import",
     "importTitle": "Load state from JSON",
-    "bossModeTitle": "Pro terminal real-time quote flash mode",
+    "bossModeTitle": "Cafe Mode: Makes the UI flash to look like a pro terminal, pretending to stream frequent quotes with no real purpose",
     "greenUp": "Green up / Red down",
     "redUp": "Red up / Green down",
     "solid": "Solid",

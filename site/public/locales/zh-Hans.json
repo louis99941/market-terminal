@@ -28,7 +28,7 @@
     "exportTitle": "导出状态 JSON",
     "import": "加载",
     "importTitle": "从 JSON 加载状态",
-    "bossModeTitle": "专业终端实时报价闪烁模式",
+    "bossModeTitle": "咖啡厅模式: 让界面闪烁看起来更像专业终端机，假装频繁报价，没有实质的意义",
     "greenUp": "绿涨红跌",
     "redUp": "红涨绿跌",
     "solid": "实心",
