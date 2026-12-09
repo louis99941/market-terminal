@@ -540,6 +540,7 @@
             <button type="button" class="chip-btn chip-pine active" data-chart="daily" data-ind="sr" title="Buyers & Sellers 籌碼分佈 + 動態支撐壓力" data-i18n-title="ind.srTitle">SR/VP</button>
             <button type="button" class="chip-btn chip-pine" data-chart="daily" data-ind="smv" title="Smart Money 異常量能氣泡與水平位" data-i18n-title="ind.smvTitle">SMV</button>
             <button type="button" class="chip-btn chip-pine" data-chart="daily" data-ind="pe" title="本益比 & 前瞻本益比 ± SD 估值反推" data-i18n-title="ind.peTitle">PE</button>
+            <button type="button" class="chip-btn chip-pine" data-chart="daily" data-ind="pb" title="股價淨值比 ± SD 估值反推" data-i18n-title="ind.pbTitle">PB</button>
             <button type="button" class="chip-btn chip-pine active" data-chart="daily" data-ind="margin" title="融資餘額與一、二階導數（台股大盤/個股、美股 FINRA）" data-i18n="ind.margin" data-i18n-title="ind.marginTitle">融資</button>
           </div>
           <div class="param-bar mono" id="dailyParamBar" hidden>
@@ -558,6 +559,8 @@
             <label>SMV Z<input type="number" id="dSmvZ" value="2.0" min="0.5" max="5" step="0.2" /></label>
             <label><span data-i18n="param.targetPe">目標PE</span><input type="number" id="dTargetPe" value="20" min="1" max="150" step="0.5" /></label>
             <label><span data-i18n="param.manualEps">手動EPS</span><input type="number" id="dManualEps" value="0" min="0" max="500" step="0.5" /></label>
+            <label><span data-i18n="param.targetPb">目標PB</span><input type="number" id="dTargetPb" value="2.0" min="0.2" max="50" step="0.1" /></label>
+            <label><span data-i18n="param.manualBvps">手動淨值</span><input type="number" id="dManualBvps" value="0" min="0" max="5000" step="0.5" /></label>
           </div>
           <div class="ohlcv-strip mono" id="dailyOhlcv"></div>
           <div class="tv-stage">
@@ -621,6 +624,7 @@
             <button type="button" class="chip-btn chip-pine active" data-chart="weekly" data-ind="sr" title="Buyers & Sellers 籌碼分佈 + 動態支撐壓力" data-i18n-title="ind.srTitle">SR/VP</button>
             <button type="button" class="chip-btn chip-pine" data-chart="weekly" data-ind="smv" title="Smart Money 異常量能氣泡與水平位" data-i18n-title="ind.smvTitle">SMV</button>
             <button type="button" class="chip-btn chip-pine" data-chart="weekly" data-ind="pe" title="本益比 & 前瞻本益比 ± SD 估值反推" data-i18n-title="ind.peTitle">PE</button>
+            <button type="button" class="chip-btn chip-pine" data-chart="weekly" data-ind="pb" title="股價淨值比 ± SD 估值反推" data-i18n-title="ind.pbTitle">PB</button>
           </div>
           <div class="param-bar mono" id="weeklyParamBar" hidden>
             <label><span data-i18n="param.maFast">MA快</span><input type="number" id="wMaFast" value="10" min="2" max="100" /></label>
@@ -637,6 +641,8 @@
             <label>SMV Z<input type="number" id="wSmvZ" value="2.0" min="0.5" max="5" step="0.2" /></label>
             <label><span data-i18n="param.targetPe">目標PE</span><input type="number" id="wTargetPe" value="20" min="1" max="150" step="0.5" /></label>
             <label><span data-i18n="param.manualEps">手動EPS</span><input type="number" id="wManualEps" value="0" min="0" max="500" step="0.5" /></label>
+            <label><span data-i18n="param.targetPb">目標PB</span><input type="number" id="wTargetPb" value="2.0" min="0.2" max="50" step="0.1" /></label>
+            <label><span data-i18n="param.manualBvps">手動淨值</span><input type="number" id="wManualBvps" value="0" min="0" max="5000" step="0.5" /></label>
           </div>
           <div class="ohlcv-strip mono" id="weeklyOhlcv"></div>
           <div class="tv-stage">

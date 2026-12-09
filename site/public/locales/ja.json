@@ -476,7 +476,9 @@
     "toolMagnet": "OHLCマグネット吸着",
     "toolClearDrawings": "描画をクリア",
     "marginConnFail": "信用データの接続に失敗しました",
-    "marginNoData": "信用残高データはまだありません"
+    "marginNoData": "信用残高データはまだありません",
+    "noBvpsPrompt": "内蔵BPSなし —「パラメータ」で手動BPSを入力",
+    "pbTargetSummary": "目標 {targetPb}x → {imp}"
   },
   "macro": {
     "title": "マクロセンチメント",
@@ -878,7 +880,8 @@
     "smvTitle": "Smart Money 異常出来高バブルと水準",
     "peTitle": "PER・フォワードPER ±SDバリュエーション",
     "margin": "信用残",
-    "marginTitle": "信用残高と1階・2階導数（台湾株・米国株FINRA）"
+    "marginTitle": "信用残高と1階・2階導数（台湾株・米国株FINRA）",
+    "pbTitle": "PBR ±SDバリュエーション"
   },
   "param": {
     "maFast": "MA短期",
@@ -890,7 +893,9 @@
     "macdSlow": "MACD長期",
     "macdSignal": "MACDシグナル",
     "targetPe": "目標PER",
-    "manualEps": "手動EPS"
+    "manualEps": "手動EPS",
+    "targetPb": "目標PBR",
+    "manualBvps": "手動BPS"
   },
   "fc": {
     "horizonAria": "期間",
