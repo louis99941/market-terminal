@@ -42,7 +42,7 @@ To remove containers but keep data, run `docker compose down`. To delete all per
 
 ## Resource tuning
 
-The Kronos worker is limited to 1.25 CPUs and 5 GB RAM by default. Adjust these limits in `compose.yaml` for the target host. The web server and gateway are intentionally not CPU-pinned.
+The default limits target a 2 OCPU / 12 GB ARM64 VPS: web 0.50 CPU / 1.5 GB RAM, Gateway 0.25 CPU / 1.5 GB RAM, and Kronos 1.25 CPU / 5 GB RAM. Adjust these limits in `compose.yaml` for the target host. The web service starts even if AI services are still initializing.
 
 ## Notes
 
