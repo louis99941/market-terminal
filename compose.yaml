@@ -16,7 +16,7 @@ services:
       QUANTGLASS_MANAGED_EXTERNALLY: "1"
       APP_DATA_DIR: /app/data
     volumes:
-      - market_terminal_data:/app/data
+      - market_terminal_data:/app/data:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4173/api/health', timeout=3)"]
       interval: 30s
