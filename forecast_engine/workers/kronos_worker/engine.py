@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 import gc
+import logging
 from pathlib import Path
 import sys
 import threading
@@ -24,6 +25,8 @@ from workers.common.umac_schema import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KRONOS_REPO_DIR = REPO_ROOT / "third_party" / "Kronos"
+
+logger = logging.getLogger(__name__)
 
 _MODEL_LOCK = threading.Lock()
 _LOADED_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
@@ -172,6 +175,14 @@ def run_kronos_forecast(
     sample_from_logits = bundle["sample_from_logits"]
     arch_max_context = int(bundle["model_max_context"])
     eff_context = min(req_context, arch_max_context)
+    sample_batch_size = max(1, min(8, int(merged.get("sample_batch_size", 4))))
+    request_id = str(merged.get("_trace_id") or "untracked")
+    logger.info(
+        "kronos_inference_config request_id=%s model=%s variant=%s symbol=%s timeframe=%s horizon=%s device=%s sample_count=%s sample_batch_size=%s temperature=%.4f top_p=%.4f top_k=%s max_context=%s effective_context=%s clip=%.3f history_bars=%s",
+        request_id, req.model_id, model_variant, req.symbol, req.timeframe, req.horizon,
+        target_device, sample_count, sample_batch_size,
+        temperature, top_p, top_k, req_context, eff_context, clip_val, len(req.history),
+    )
 
     bars = req.history[-eff_context:]
     last_ts = bars[-1].timestamp
@@ -208,7 +219,7 @@ def run_kronos_forecast(
     if target_device == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
-    sample_batch_size = max(1, min(8, int(merged.get("sample_batch_size", 4))))
+
 
     def _run_autoregressive(run_dev: str, bnd: dict[str, Any], path_count: int, path_offset: int) -> np.ndarray:
         tok = bnd["tokenizer"]
@@ -319,6 +330,10 @@ def run_kronos_forecast(
         vol_forecast.append(round(rel_sigma, 6))
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    logger.info(
+        "kronos_inference_complete request_id=%s model=%s symbol=%s horizon=%s device=%s samples=%s latency_ms=%.3f",
+        request_id, req.model_id, req.symbol, req.horizon, target_device, int(paths.shape[0]), elapsed_ms,
+    )
     return PredictResponse(
         model_id=req.model_id,
         model_version=version,
