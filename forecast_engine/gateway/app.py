@@ -89,7 +89,9 @@ def create_app(
                 http_client=client,
                 market_service=market_svc,
                 registry_path=resolved_registry,
+                params_path=os.getenv("QUANTGLASS_PARAMS_PATH", "/app/data/kronos_params.json"),
             )
+            app_instance.state.restored_param_models = await app_instance.state.registry_manager.restore_persisted_params()
         except ImportError:
             app_instance.state.registry_manager = None
 
