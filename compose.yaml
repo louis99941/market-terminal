@@ -26,6 +26,11 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 1536M
     networks:
       - app
 
@@ -49,6 +54,11 @@ services:
         condition: service_healthy
     expose:
       - "8000"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 1536M
     networks:
       - app
 
