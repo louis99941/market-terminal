@@ -258,6 +258,7 @@ async def stream_forecasts_sse(
                 horizon,
                 history,
                 covariates=covariates,
+                param_overrides={"_trace_id": f"{run_id}:{m.model_id}"},
             )
         except asyncio.CancelledError:
             if m.worker_group == "autogluon_worker" and (
@@ -327,6 +328,7 @@ async def stream_forecasts_sse(
                     horizon,
                     history,
                     covariates=covariates,
+                    param_overrides={"_trace_id": f"{run_id}:{gm.model_id}"},
                 )
                 new_evictions = arbiter.eviction_events[evictions_before:]
                 for ev in new_evictions:
