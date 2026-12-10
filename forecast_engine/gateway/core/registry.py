@@ -6,6 +6,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import math
+import os
+import threading
 from pathlib import Path
 from typing import Any, Literal
 import uuid
@@ -180,14 +182,63 @@ class ModelRegistryManager:
         http_client: httpx.AsyncClient,
         market_service: MarketDataService,
         registry_path: str | Path | None = None,
+        params_path: str | Path | None = None,
     ) -> None:
         self.registry = registry
         self.db = db
         self.http_client = http_client
         self.market_service = market_service
         self.registry_path = Path(registry_path) if registry_path is not None else None
+        self.params_path = Path(params_path) if params_path is not None else Path(
+            os.getenv("QUANTGLASS_PARAMS_PATH", "/app/data/kronos_params.json")
+        )
+        self._params_file_lock = threading.Lock()
         self.rollback_stack: dict[str, list[dict[str, Any]]] = {}
         self.challengers: dict[str, dict[str, Any]] = {}
+
+    def _read_persisted_params(self) -> dict[str, dict[str, Any]]:
+        """Read operator overrides from the shared Docker data volume."""
+        with self._params_file_lock:
+            try:
+                payload = json.loads(self.params_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return {}
+            except (OSError, json.JSONDecodeError) as exc:
+                raise RuntimeError(f"Unable to read persisted model params: {exc}") from exc
+        models = payload.get("models", {}) if isinstance(payload, dict) else {}
+        if not isinstance(models, dict):
+            raise RuntimeError("Persisted model params file has an invalid 'models' object")
+        return {str(key): value for key, value in models.items() if isinstance(value, dict)}
+
+    def _write_persisted_params(self, models: dict[str, dict[str, Any]]) -> None:
+        """Atomically replace the parameter document; never touches the DuckDB or user data files."""
+        self.params_path.parent.mkdir(parents=True, exist_ok=True)
+        document = {"version": 1, "updated_at": datetime.now(timezone.utc).isoformat(), "models": models}
+        encoded = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False)
+        with self._params_file_lock:
+            tmp_path = self.params_path.with_name(self.params_path.name + ".tmp")
+            tmp_path.write_text(encoded + "\\n", encoding="utf-8")
+            tmp_path.replace(self.params_path)
+
+    def _persist_model_params(self, model_id: str, params: dict[str, Any] | None) -> None:
+        models = self._read_persisted_params()
+        if params is None:
+            models.pop(model_id, None)
+        else:
+            models[model_id] = dict(params)
+        self._write_persisted_params(models)
+
+    async def restore_persisted_params(self) -> list[str]:
+        """Restore saved overrides during Gateway startup before serving requests."""
+        saved = self._read_persisted_params()
+        restored: list[str] = []
+        for model_id, params in saved.items():
+            entry = self.get_model(model_id)
+            sanitized = sanitize_model_params(model_id, params)
+            entry.default_params = dict(sanitized)
+            await self._notify_worker_reload(entry, replace=True)
+            restored.append(model_id)
+        return restored
 
     def get_model(self, model_id: str) -> ModelEntry:
         for entry in self.registry.models:
@@ -443,6 +494,7 @@ class ModelRegistryManager:
             updated_params = dict(entry.default_params)
             updated_params.update(sanitized)
         entry.default_params = updated_params
+        self._persist_model_params(model_id, updated_params)
         if role is not None:
             entry.role = role
         await self._notify_worker_reload(entry, replace=replace_params)
@@ -487,6 +539,7 @@ class ModelRegistryManager:
                 reason="Reset parameters to defaults",
                 replace_params=True,
             )
+            self._persist_model_params(entry.model_id, None)
             reset_models.append(updated)
         return reset_models
 
