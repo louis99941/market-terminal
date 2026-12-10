@@ -1694,32 +1694,17 @@
   }
 
   // =========================================================================
-  // QuantGlass 4-Model / 3-Group Catalog + Exact Fib Entry Math + SSE Client
+  // QuantGlass single-model catalog + Exact Fib Entry Math + SSE Client
   // =========================================================================
 
   const QG_MODELS = [
-    { id: 'kronos-small', shortName: 'Kronos', label: 'Kronos K線', group: 'tech', color: '#38bdf8' },
-    { id: 'darts-conformal', shortName: 'Darts', label: 'Darts 保形', group: 'tech', color: '#22d3ee' },
-    { id: 'neuralforecast-nhits', shortName: 'xLSTM', label: 'xLSTM 總經', group: 'macro', color: '#c084fc' },
-    { id: 'autogluon-tabular', shortName: 'AutoGluon', label: 'AutoGluon 表格', group: 'macro', color: '#f472b6' }
+    { id: 'kronos-small', shortName: 'Kronos', label: 'Kronos K線', group: 'tech', color: '#38bdf8' }
   ];
 
   const QG_GROUPS = {
-    composite: {
-      id: 'composite',
-      label: '綜合',
-      modelIds: ['kronos-small', 'darts-conformal', 'neuralforecast-nhits', 'autogluon-tabular']
-    },
-    tech: {
-      id: 'tech',
-      label: 'K棒',
-      modelIds: ['kronos-small', 'darts-conformal']
-    },
-    macro: {
-      id: 'macro',
-      label: '總經',
-      modelIds: ['neuralforecast-nhits', 'autogluon-tabular']
-    }
+    composite: { id: 'composite', label: 'Kronos', modelIds: ['kronos-small'] },
+    tech: { id: 'tech', label: 'K棒', modelIds: ['kronos-small'] },
+    macro: { id: 'macro', label: '總經', modelIds: [] }
   };
 
   const FIB_RATIOS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0, 1.618, 2.618];
