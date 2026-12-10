@@ -9,7 +9,7 @@ WORKDIR /app/forecast_engine
 COPY forecast_engine/envs/kronos.requirements.txt /tmp/kronos.requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
  && grep -vE '^(--extra-index-url|torch([<=>~!].*)?)$' /tmp/kronos.requirements.txt > /tmp/kronos-runtime.txt \
- && pip install --no-cache-dir "torch>=2.6" \
+ && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple "torch==2.15.0+cpu" \
  && pip install --no-cache-dir -r /tmp/kronos-runtime.txt \
  && apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
  && mkdir -p /tmp/Kronos third_party /models \
