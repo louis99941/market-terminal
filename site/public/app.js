@@ -4023,22 +4023,35 @@
       const key = String(spec.key || '');
       const value = kronosParamValues[key] !== undefined ? kronosParamValues[key] : spec.default;
       const label = escapeHtml(spec.label || key);
-      const description = spec.description ? '<small class="sb-status">' + escapeHtml(spec.description) + '</small>' : '';
+      const description = spec.description
+        ? '<div class="sb-kronos-desc">' + escapeHtml(spec.description) + '</div>'
+        : '';
+      const isAuto = key === 'auto_profile';
       if (spec.type === 'bool') {
-        return '<label class="sb-check"><span>' + label + '</span><input type="checkbox" data-kronos-param="' + escapeHtml(key) + '" ' + (value ? 'checked' : '') + ' /></label>' + description;
+        return '<div class="sb-kronos-field sb-kronos-toggle' + (isAuto ? ' is-auto' : '') + '">' +
+          '<label class="sb-kronos-toggle-label" for="kronos-param-' + escapeHtml(key) + '">' + label + '</label>' +
+          '<input id="kronos-param-' + escapeHtml(key) + '" type="checkbox" data-kronos-param="' + escapeHtml(key) + '" ' + (value ? 'checked' : '') + ' />' +
+          description + '</div>';
       }
+      let control = '';
       if (spec.type === 'select') {
         const options = (Array.isArray(spec.options) ? spec.options : []).map((option) => {
           const text = String(option);
-          return '<option value="' + escapeHtml(text) + '" ' + (String(value) === text ? 'selected' : '') + '>' + escapeHtml(text) + '</option>';
+          const display = key === 'model_variant'
+            ? text.replace('NeoQuasar/Kronos-', 'Kronos-').replace('Kronos-small', 'Kronos-small · 24.7M').replace('Kronos-mini', 'Kronos-mini · 4.1M').replace('Kronos-base', 'Kronos-base · 102M')
+            : text;
+          return '<option value="' + escapeHtml(text) + '" ' + (String(value) === text ? 'selected' : '') + '>' + escapeHtml(display) + '</option>';
         }).join('');
-        return '<label class="sb-field"><span>' + label + '</span><select class="sb-select mono" data-kronos-param="' + escapeHtml(key) + '">' + options + '</select></label>' + description;
+        control = '<select class="sb-select mono sb-kronos-control" data-kronos-param="' + escapeHtml(key) + '">' + options + '</select>';
+      } else {
+        const step = spec.step !== undefined ? spec.step : (spec.type === 'float' ? '0.05' : '1');
+        const min = spec.min !== undefined ? ' min="' + escapeHtml(String(spec.min)) + '"' : '';
+        const max = spec.max !== undefined ? ' max="' + escapeHtml(String(spec.max)) + '"' : '';
+        control = '<input class="sb-select mono sb-kronos-control" type="number" data-kronos-param="' + escapeHtml(key) + '" value="' + escapeHtml(String(value)) + '" step="' + escapeHtml(String(step)) + '"' + min + max + ' />';
       }
-      const inputType = spec.type === 'float' ? 'number' : 'number';
-      const step = spec.step !== undefined ? spec.step : (spec.type === 'float' ? '0.05' : '1');
-      const min = spec.min !== undefined ? ' min="' + escapeHtml(String(spec.min)) + '"' : '';
-      const max = spec.max !== undefined ? ' max="' + escapeHtml(String(spec.max)) + '"' : '';
-      return '<label class="sb-field"><span>' + label + '</span><input class="sb-select mono" type="' + inputType + '" data-kronos-param="' + escapeHtml(key) + '" value="' + escapeHtml(String(value)) + '" step="' + escapeHtml(String(step)) + '"' + min + max + ' /></label>' + description;
+      return '<div class="sb-kronos-field"><label class="sb-kronos-label" for="kronos-param-' + escapeHtml(key) + '">' + label + '</label>' +
+        '<div class="sb-kronos-control-wrap">' + control.replace('data-kronos-param=', 'id="kronos-param-' + escapeHtml(key) + '" data-kronos-param=') + '</div>' +
+        description + '</div>';
     }).join('');
     const auto = host.querySelector('[data-kronos-param="auto_profile"]');
     const syncAuto = () => {
