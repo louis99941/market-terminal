@@ -1,6 +1,6 @@
 # Docker deployment
 
-The Docker Compose deployment runs three isolated services:
+The Docker Compose deployment can run three isolated services:
 
 - `web`: the lightweight market-terminal HTTP server and static frontend.
 - `gateway`: QuantGlass API/control plane.
@@ -11,10 +11,10 @@ Only the web port is published to the host. Gateway and worker ports are availab
 ## Requirements
 
 - Docker Engine with Compose v2
-- ARM64 (Oracle Ampere A1) or AMD64
+- ARM64 (Oracle Ampere A1) or AMD64 when building locally
 - At least 8 GB RAM recommended for the Kronos CPU worker; inference latency depends on CPU and request parameters.
 
-## Start
+## Start from source
 
 ```bash
 cp .env.example .env
@@ -24,6 +24,16 @@ docker compose ps
 ```
 
 Open `http://HOST:4173` (or the port configured by `WEB_PORT`).
+
+## Published ARM64 images
+
+The `docker` branch workflow publishes these independent images to GHCR:
+
+- `ghcr.io/louis99941/market-terminal:web-arm64`
+- `ghcr.io/louis99941/market-terminal:gateway-arm64`
+- `ghcr.io/louis99941/market-terminal:kronos-cpu-arm64`
+
+The Gateway and Kronos images can be pulled and tested independently before connecting them to the existing Web container.
 
 ## Logs and updates
 
@@ -42,11 +52,12 @@ To remove containers but keep data, run `docker compose down`. To delete all per
 
 ## Resource tuning
 
-The default limits target a 2 OCPU / 12 GB ARM64 VPS: web 0.50 CPU / 1.5 GB RAM, Gateway 0.25 CPU / 1.5 GB RAM, and Kronos 1.25 CPU / 5 GB RAM. Adjust these limits in `compose.yaml` for the target host. The web service starts even if AI services are still initializing.
+The default limits target a 2 OCPU / 12 GB ARM64 VPS: web 0.50 CPU / 1.5 GB RAM, Gateway 0.25 CPU / 1.5 GB RAM, and Kronos 1.25 CPU / 5 GB RAM. Adjust these limits in `compose.yaml` for the target host. The web service starts independently of AI initialization.
 
 ## Notes
 
 - This deployment is CPU-only and does not install CUDA packages.
-- The web container does not spawn or terminate AI subprocesses; Compose owns the gateway and worker lifecycle.
-- The initial image build downloads PyTorch and the upstream Kronos source/model artifacts. First startup may take longer while model weights are downloaded.
-- The upstream model source is cloned from its default branch during image build; pin a reviewed commit before using this image as a long-lived production artifact.
+- The web container does not spawn or terminate AI subprocesses; Docker owns the Gateway and worker lifecycle.
+- Kronos source is pinned to a reviewed upstream commit at image build time, making builds reproducible.
+- Model weights are downloaded from Hugging Face on the first real prediction and cached under `HF_HOME=/models/huggingface`; the named `kronos_models` volume keeps that cache across container recreation.
+- Container health checks confirm that the HTTP services are responsive; they do not load the model or prove inference works. Run a real prediction smoke test before production use.
