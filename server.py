@@ -54,11 +54,13 @@ from watchlist_news import build_watchlist_news, translate_article_summary
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "site" / "public"
 LOCALES_DIR = STATIC_DIR / "locales"
-STATE_FILE = ROOT / "saved_state.json"
+DATA_DIR = Path(os.environ.get("APP_DATA_DIR", str(ROOT))).expanduser()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+STATE_FILE = DATA_DIR / "saved_state.json"
 _state_lock = threading.Lock()
-WATCHLIST_FILE = ROOT / "watchlist.json"
+WATCHLIST_FILE = DATA_DIR / "watchlist.json"
 _watchlist_lock = threading.Lock()
-PORTFOLIO_FILE = ROOT / "portfolio_ledger.json"
+PORTFOLIO_FILE = DATA_DIR / "portfolio_ledger.json"
 _portfolio_lock = threading.Lock()
 VALID_PORTFOLIO_MARKETS = ("TW", "TWO", "US", "JP")
 PORTFOLIO_MARKET_CURRENCY = {"TW": "TWD", "TWO": "TWD", "US": "USD", "JP": "JPY"}
@@ -88,21 +90,12 @@ def _venv_python(root: Path, venv_dir: str) -> Path:
 
 PRICE_PREDICTION_ROOT = _resolve_forecast_engine_root()
 QUANTGLASS_URL = os.environ.get("QUANTGLASS_URL", "http://127.0.0.1:8000").rstrip("/")
-QUANTGLASS_MODELS = (
-    "kronos-small",
-    "darts-conformal",
-    "neuralforecast-nhits",
-    "autogluon-tabular",
-)
-QUANTGLASS_WORKER_PORTS: dict[str, int] = {
-    "trainable": 8002,
-    "kronos": 8004,
-    "autogluon": 8006,
-}
+QUANTGLASS_KRONOS_URL = os.environ.get("QUANTGLASS_KRONOS_URL", "http://127.0.0.1:8004").rstrip("/")
+QUANTGLASS_MANAGED_EXTERNALLY = os.environ.get("QUANTGLASS_MANAGED_EXTERNALLY", "").strip().lower() in {"1", "true", "yes"}
+QUANTGLASS_MODELS = ("kronos-small",)
+QUANTGLASS_WORKER_PORTS: dict[str, int] = {"kronos": 8004}
 QUANTGLASS_SERVICES: tuple[tuple[str, str, str, int, str], ...] = (
-    ("trainable", ".venv-trainable", "workers.trainable_worker.app:app", 8002, "/health"),
     ("kronos", ".venv-kronos", "workers.kronos_worker.app:app", 8004, "/health"),
-    ("autogluon", ".venv-autogluon", "workers.autogluon_worker.app:app", 8006, "/health"),
     ("gateway", ".venv-gateway", "gateway.app:app", 8000, "/api/health"),
 )
 
@@ -1918,32 +1911,26 @@ def _probe_http_health(host: str, port: int, path: str, timeout: float = 1.5) ->
 def probe_quantglass_health() -> dict:
     global _qg_start_ts
     gw_host, gw_port, _ = _parse_url_host_port(QUANTGLASS_URL)
+    kronos_host, kronos_port, _ = _parse_url_host_port(QUANTGLASS_KRONOS_URL)
 
     targets = [
         ("gateway", gw_host, gw_port, "/api/health"),
-        ("trainable", gw_host, QUANTGLASS_WORKER_PORTS["trainable"], "/health"),
-        ("kronos", gw_host, QUANTGLASS_WORKER_PORTS["kronos"], "/health"),
-        ("autogluon", gw_host, QUANTGLASS_WORKER_PORTS["autogluon"], "/health"),
+        ("kronos", kronos_host, kronos_port, "/health"),
     ]
 
     def _check(item):
-        name, h, p, path = item
-        ok, err = _probe_http_health(h, p, path, timeout=1.5)
+        name, host, port, path = item
+        ok, err = _probe_http_health(host, port, path, timeout=1.5)
         return name, ok, err
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         results = {name: (ok, err) for name, ok, err in pool.map(_check, targets)}
 
-    gw_ok, _gw_err = results["gateway"]
-    workers = {
-        "trainable": results["trainable"][0],
-        "kronos": results["kronos"][0],
-        "autogluon": results["autogluon"][0],
-    }
-
+    gw_ok = results["gateway"][0]
+    workers = {"kronos": results["kronos"][0]}
     all_workers_ok = all(workers.values())
     any_worker_ok = any(workers.values())
-    ready_count = int(gw_ok) + sum(1 for v in workers.values() if v)
+    ready_count = int(gw_ok) + sum(1 for value in workers.values() if value)
     total_count = 1 + len(workers)
 
     now = time.monotonic()
@@ -1969,24 +1956,17 @@ def probe_quantglass_health() -> dict:
             starting = _qg_start_ts > 0.0 and (now - _qg_start_ts) < QG_START_GRACE_SEC
 
     if gw_ok and all_workers_ok:
-        online = True
-        error_msg: str | None = None
+        online, error_msg = True, None
     elif starting:
-        online = False
-        error_msg = f"啟動中 ({ready_count}/{total_count} 就緒)..."
+        online, error_msg = False, f"啟動中 ({ready_count}/{total_count} 就緒)..."
     elif crashed:
-        online = bool(gw_ok and any_worker_ok)
-        error_msg = f"模型服務啟動失敗: {', '.join(crashed)}"
+        online, error_msg = bool(gw_ok and any_worker_ok), f"模型服務啟動失敗: {', '.join(crashed)}"
     elif not gw_ok:
-        online = False
-        error_msg = "QuantGlass gateway offline"
+        online, error_msg = False, "QuantGlass gateway offline"
     elif not any_worker_ok:
-        online = False
-        error_msg = "Workers offline: trainable, kronos, autogluon"
+        online, error_msg = False, "Kronos worker offline"
     else:
-        online = True
-        down = [k for k, v in workers.items() if not v]
-        error_msg = f"Workers offline: {', '.join(down)}"
+        online, error_msg = True, None
 
     return {
         "online": bool(online),
@@ -1996,7 +1976,7 @@ def probe_quantglass_health() -> dict:
         "totalCount": total_count,
         "gateway_url": QUANTGLASS_URL,
         "starting": bool(starting),
-        "venvReady": _has_quantglass_venvs(PRICE_PREDICTION_ROOT),
+        "venvReady": QUANTGLASS_MANAGED_EXTERNALLY or _has_quantglass_venvs(PRICE_PREDICTION_ROOT),
         "workers": workers,
         "models": list(QUANTGLASS_MODELS),
         "error": error_msg,
@@ -2006,6 +1986,13 @@ def probe_quantglass_health() -> dict:
 def start_quantglass_services() -> dict:
     global _qg_start_ts
     health = probe_quantglass_health()
+    if QUANTGLASS_MANAGED_EXTERNALLY:
+        return {
+            "started": True,
+            "status": "already_online" if health["online"] else "managed_externally",
+            "managedBy": "docker-compose",
+            "models": list(QUANTGLASS_MODELS),
+        }
     if health["gatewayOnline"] and health["allWorkersOnline"]:
         return {"started": True, "status": "already_online"}
 
@@ -2125,6 +2112,8 @@ def _find_listening_pids_on_ports(ports: set[int]) -> set[int]:
 
 def stop_quantglass_services() -> list[int]:
     global _qg_start_ts
+    if QUANTGLASS_MANAGED_EXTERNALLY:
+        return []
     stopped: set[int] = set()
     self_pid = os.getpid()
 
