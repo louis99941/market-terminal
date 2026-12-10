@@ -42,10 +42,12 @@ services:
       QUANTGLASS_WORKER_MODE: live
       QUANTGLASS_VRAM_PROBE: mock
       QUANTGLASS_DB_PATH: /app/forecast_engine/data/quantglass.duckdb
+      QUANTGLASS_PARAMS_PATH: /app/data/kronos_params.json
       OMP_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"
     volumes:
       - quantglass_data:/app/forecast_engine/data
+      - market_terminal_data:/app/data
     depends_on:
       kronos:
         condition: service_healthy
