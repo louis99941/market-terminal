@@ -5342,3 +5342,89 @@ input[type="number"] {
 
 
 
+
+
+/* Kronos inference settings: readable stacked controls for long labels/descriptions. */
+#sbKronosParamFields {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+#sbKronosSettingsBlock {
+  gap: 8px;
+}
+.sb-kronos-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  border-radius: 5px;
+}
+.sb-kronos-label,
+.sb-kronos-toggle-label {
+  display: block;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sb-kronos-control-wrap {
+  width: 100%;
+  min-width: 0;
+}
+.sb-kronos-control {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.sb-kronos-desc {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.sb-kronos-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 5px;
+}
+.sb-kronos-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0 2px;
+  accent-color: var(--accent);
+}
+.sb-kronos-toggle .sb-kronos-desc {
+  grid-column: 1 / -1;
+}
+.sb-kronos-toggle.is-auto {
+  padding: 10px;
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.sb-kronos-toggle.is-auto .sb-kronos-toggle-label {
+  font-size: 11.5px;
+}
+.sb-kronos-control:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+#sbKronosSettingsBlock > .sb-status {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
