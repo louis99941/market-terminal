@@ -210,24 +210,6 @@ class ModelRegistryManager:
             raise RuntimeError("Persisted model params file has an invalid 'models' object")
         return {str(key): value for key, value in models.items() if isinstance(value, dict)}
 
-    def _write_persisted_params(self, models: dict[str, dict[str, Any]]) -> None:
-        """Atomically replace the parameter document; never touches the DuckDB or user data files."""
-        self.params_path.parent.mkdir(parents=True, exist_ok=True)
-        document = {"version": 1, "updated_at": datetime.now(timezone.utc).isoformat(), "models": models}
-        encoded = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False)
-        with self._params_file_lock:
-            tmp_path = self.params_path.with_name(self.params_path.name + ".tmp")
-            tmp_path.write_text(encoded + "\\n", encoding="utf-8")
-            tmp_path.replace(self.params_path)
-
-    def _persist_model_params(self, model_id: str, params: dict[str, Any] | None) -> None:
-        models = self._read_persisted_params()
-        if params is None:
-            models.pop(model_id, None)
-        else:
-            models[model_id] = dict(params)
-        self._write_persisted_params(models)
-
     async def restore_persisted_params(self) -> list[str]:
         """Restore saved overrides during Gateway startup before serving requests."""
         saved = self._read_persisted_params()
