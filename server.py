@@ -3130,6 +3130,32 @@ class Handler(SimpleHTTPRequestHandler):
                 with contextlib.suppress(Exception):
                     conn.close()
 
+    def _proxy_qg_registry(self, method: str, upstream_path: str, body: bytes = b""):
+        gw_host, gw_port, is_https = _parse_url_host_port(QUANTGLASS_URL)
+        conn_cls = http.client.HTTPSConnection if is_https else http.client.HTTPConnection
+        conn = None
+        try:
+            conn = conn_cls(gw_host, gw_port, timeout=8.0)
+            headers = {"Accept": "application/json", "Connection": "close"}
+            if method == "POST":
+                headers["Content-Type"] = "application/json"
+            conn.request(method, upstream_path, body=body if method == "POST" else None, headers=headers)
+            response = conn.getresponse()
+            raw = response.read(1024 * 1024)
+            try:
+                payload = json.loads(raw.decode("utf-8")) if raw else {}
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                payload = {"error": raw.decode("utf-8", errors="replace")[:4000]}
+            if not isinstance(payload, dict):
+                payload = {"data": payload}
+            return self._json(response.status, payload)
+        except Exception as exc:
+            return self._json(503, {"error": f"QuantGlass registry request failed: {exc}", "source": "error"})
+        finally:
+            if conn is not None:
+                with contextlib.suppress(Exception):
+                    conn.close()
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         body = self._drain_request_body()
@@ -3144,6 +3170,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, fetch_portfolio_market_snapshot(body))
             if parsed.path == "/api/watchlist/news/translate":
                 return self._handle_watchlist_news_translate(body)
+            if parsed.path == "/api/qg/registry/reload-params":
+                return self._proxy_qg_registry("POST", "/api/registry/reload-params", body)
+            if parsed.path == "/api/qg/registry/reset-params":
+                model_id = (urllib.parse.parse_qs(parsed.query).get("model_id") or [""])[0].strip()
+                query = urllib.parse.urlencode({"model_id": model_id}) if model_id else ""
+                upstream = "/api/registry/reset-params" + ("?" + query if query else "")
+                return self._proxy_qg_registry("POST", upstream, b"")
             if parsed.path == "/api/qg/start":
                 return self._json(200, start_quantglass_services())
             if parsed.path == "/api/shutdown":
@@ -3292,6 +3325,18 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, fetch_margin_balance(symbol))
             if parsed.path == "/api/macro":
                 return self._json(200, build_macro_snapshot())
+            if parsed.path == "/api/qg/registry/models":
+                timeframe = (qs.get("timeframe") or ["1d"])[0].strip() or "1d"
+                if timeframe not in VALID_QG_TIMEFRAMES:
+                    return self._json(400, {"error": f"invalid timeframe: {timeframe}"})
+                try:
+                    horizon = int((qs.get("horizon") or ["30"])[0])
+                except ValueError:
+                    return self._json(400, {"error": "invalid horizon"})
+                if horizon < 1 or horizon > 256:
+                    return self._json(400, {"error": "horizon must be between 1 and 256"})
+                query = urllib.parse.urlencode({"timeframe": timeframe, "horizon": str(horizon)})
+                return self._proxy_qg_registry("GET", "/api/registry/models?" + query)
             if parsed.path == "/api/qg/health":
                 return self._json(200, probe_quantglass_health())
             if parsed.path == "/api/qg/forecast/stream":
