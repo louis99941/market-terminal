@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -152,13 +154,32 @@ def load_assets_config(path: str | Path = "configs/assets.yaml") -> AssetsConfig
 
 
 def load_models_registry(path: str | Path = "configs/models.registry.yaml") -> ModelsRegistryConfig:
-    """Safely load and validate models.registry.yaml via yaml.safe_load (empty file -> empty list)."""
+    """Load the model registry and apply per-model worker URL environment overrides.
+
+    For a model_id such as "kronos-small", set
+    QUANTGLASS_WORKER_URL_KRONOS_SMALL to override its YAML worker_url.
+    """
     raw_text = Path(path).read_text(encoding="utf-8")
     loaded = yaml.safe_load(raw_text)
     if loaded is None:
-        return ModelsRegistryConfig()
+        loaded = {}
     if not isinstance(loaded, dict):
         raise ValueError("models.registry.yaml root must be a YAML mapping or empty")
+
+    # Keep deployment-specific endpoints out of the image/config file. Model IDs
+    # are normalized to uppercase environment-variable suffixes.
+    models = loaded.get("models", [])
+    if not isinstance(models, list):
+        raise ValueError("models.registry.yaml 'models' must be a list")
+    for model in models:
+        if not isinstance(model, dict) or not isinstance(model.get("model_id"), str):
+            continue
+        suffix = re.sub(r"[^A-Z0-9]+", "_", model["model_id"].strip().upper()).strip("_")
+        env_name = f"QUANTGLASS_WORKER_URL_{suffix}"
+        override = os.getenv(env_name)
+        if override is not None:
+            model["worker_url"] = override.strip()
+
     return ModelsRegistryConfig.model_validate(loaded)
 
 
