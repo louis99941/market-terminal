@@ -2074,7 +2074,7 @@
           ok: false,
           online: false,
           starting: false,
-          workers: { trainable: false, kronos: false, autogluon: false },
+          workers: { kronos: false },
           models: QG_MODELS.map((m) => m.id),
           error: (json && json.error) || `HTTP ${res.status}`
         };
@@ -2085,7 +2085,7 @@
         ok: false,
         online: false,
         starting: false,
-        workers: { trainable: false, kronos: false, autogluon: false },
+        workers: { kronos: false },
         models: QG_MODELS.map((m) => m.id),
         error: String((err && err.message) || err)
       };
