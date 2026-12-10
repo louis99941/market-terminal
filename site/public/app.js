@@ -1579,10 +1579,10 @@
         closeAllForecastStreams();
       }
       finishLoad();
+      // Loading or switching symbols must not start an expensive model inference.
+      // Forecasts are launched only by the explicit Run Forecast action.
       const loadedAsset = ASSETS[state.symbol];
-      if (loadedAsset) {
-        maybeAutoStreamForecast(loadedAsset);
-      }
+      if (loadedAsset) renderForecastPanel(loadedAsset);
       return;
     }
 
@@ -3023,21 +3023,6 @@
     renderForecastPanel(asset);
   }
 
-  function maybeAutoStreamForecast(asset) {
-    if (!asset) return;
-    if (state.forecast.useMcFallback || !state.forecast.qgOnline) {
-      renderForecastPanel(asset);
-      return;
-    }
-    const bucket = getForecastBucket(asset.symbol, state.mcHorizon);
-    const missing = Array.from(state.forecast.enabledModels).filter((mid) => !bucket.predictions[mid]);
-    if (!missing.length) {
-      renderForecastPanel(asset);
-      return;
-    }
-    launchForecastStream(asset, missing, false);
-  }
-
   function toggleForecastModel(modelId) {
     const asset = ASSETS[state.symbol];
     if (!asset) return;
@@ -3057,9 +3042,8 @@
       fc.enabledModels.add(modelId);
       if (bucket.predictions[modelId]) {
         renderForecastPanel(asset);
-      } else if (fc.qgOnline && !fc.useMcFallback) {
-        launchForecastStream(asset, [modelId], true);
       } else {
+        // Enabling a model changes selection only; inference requires an explicit run.
         renderForecastPanel(asset);
       }
     }
@@ -3083,7 +3067,7 @@
         stopQgHealthPolling();
         fc.qgStarting = false;
         const a = ASSETS[state.symbol];
-        if (a && !fc.useMcFallback) maybeAutoStreamForecast(a);
+        if (a) renderForecastPanel(a);
       } else if (!fc.qgStarting || qgHealthPollAttempts >= 52) {
         stopQgHealthPolling();
         fc.qgStarting = false;
@@ -3126,9 +3110,8 @@
       }
 
       const asset = ASSETS[state.symbol];
-      if (state.forecast.qgOnline && autoRunIfOnline && !wasOnline && asset && !state.forecast.useMcFallback) {
-        maybeAutoStreamForecast(asset);
-      } else if (asset) {
+      if (asset) {
+        // Service recovery updates status only; it must not launch inference implicitly.
         renderForecastPanel(asset);
       } else {
         updateForecastHeaderUI();
@@ -4330,7 +4313,7 @@
           if (asset) renderForecastPanel(asset);
           else updateForecastHeaderUI();
         } else if (asset) {
-          maybeAutoStreamForecast(asset);
+          renderForecastPanel(asset);
         } else {
           updateForecastHeaderUI();
         }
@@ -4882,7 +4865,7 @@
           closeAllForecastStreams();
           if (asset) renderForecastPanel(asset);
         } else if (asset) {
-          maybeAutoStreamForecast(asset);
+          renderForecastPanel(asset);
         }
       });
     }
@@ -4919,8 +4902,8 @@
       closeAllForecastStreams();
       const asset = ASSETS[state.symbol];
       if (asset) {
+        // Changing horizon only updates the selected horizon; do not queue inference.
         renderForecastPanel(asset);
-        maybeAutoStreamForecast(asset);
       }
     });
 
