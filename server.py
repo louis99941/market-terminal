@@ -62,6 +62,40 @@ WATCHLIST_FILE = DATA_DIR / "watchlist.json"
 _watchlist_lock = threading.Lock()
 PORTFOLIO_FILE = DATA_DIR / "portfolio_ledger.json"
 _portfolio_lock = threading.Lock()
+KRONOS_PARAMS_FILE = DATA_DIR / "kronos_params.json"
+_kronos_params_lock = threading.Lock()
+
+
+def _persist_kronos_params(params: dict | None) -> None:
+    """Persist the accepted Kronos override in the existing market_terminal_data volume."""
+    with _kronos_params_lock:
+        current = {"version": 1, "models": {}}
+        try:
+            loaded = json.loads(KRONOS_PARAMS_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("models"), dict):
+                current = loaded
+        except FileNotFoundError:
+            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"無法讀取 Kronos 設定檔：{exc}") from exc
+        models = dict(current.get("models") or {})
+        if params is None:
+            models.pop("kronos-small", None)
+        else:
+            models["kronos-small"] = params
+        if not models:
+            with contextlib.suppress(FileNotFoundError):
+                KRONOS_PARAMS_FILE.unlink()
+            return
+        document = {
+            "version": 1,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "models": models,
+        }
+        encoded = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False)
+        tmp_file = KRONOS_PARAMS_FILE.with_name(KRONOS_PARAMS_FILE.name + ".tmp")
+        tmp_file.write_text(encoded + "\\n", encoding="utf-8")
+        os.replace(tmp_file, KRONOS_PARAMS_FILE)
 VALID_PORTFOLIO_MARKETS = ("TW", "TWO", "US", "JP")
 PORTFOLIO_MARKET_CURRENCY = {"TW": "TWD", "TWO": "TWD", "US": "USD", "JP": "JPY"}
 VALID_PORTFOLIO_CURRENCIES = ("TWD", "USD", "JPY")
@@ -3148,6 +3182,15 @@ class Handler(SimpleHTTPRequestHandler):
                 payload = {"error": raw.decode("utf-8", errors="replace")[:4000]}
             if not isinstance(payload, dict):
                 payload = {"data": payload}
+            if method == "POST" and 200 <= response.status < 300:
+                if upstream_path == "/api/registry/reload-params":
+                    request_payload = json.loads(body.decode("utf-8")) if body else {}
+                    if request_payload.get("model_id") == "kronos-small" and isinstance(request_payload.get("params"), dict):
+                        _persist_kronos_params(request_payload["params"])
+                elif upstream_path.startswith("/api/registry/reset-params"):
+                    model_id = (urllib.parse.parse_qs(urllib.parse.urlparse(upstream_path).query).get("model_id") or [""])[0]
+                    if not model_id or model_id == "kronos-small":
+                        _persist_kronos_params(None)
             return self._json(response.status, payload)
         except Exception as exc:
             return self._json(503, {"error": f"QuantGlass registry request failed: {exc}", "source": "error"})
