@@ -1,0 +1,88 @@
+name: market-terminal
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: market-terminal:web
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${WEB_PORT:-4173}:4173"
+    environment:
+      QUANTGLASS_URL: http://gateway:8000
+      QUANTGLASS_KRONOS_URL: http://kronos:8004
+      QUANTGLASS_MANAGED_EXTERNALLY: "1"
+      APP_DATA_DIR: /app/data
+    volumes:
+      - market_terminal_data:/app/data
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4173/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - app
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+    image: market-terminal:gateway
+    restart: unless-stopped
+    init: true
+    environment:
+      QUANTGLASS_WORKER_MODE: live
+      QUANTGLASS_VRAM_PROBE: mock
+      QUANTGLASS_DB_PATH: /app/forecast_engine/data/quantglass.duckdb
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    volumes:
+      - quantglass_data:/app/forecast_engine/data
+    depends_on:
+      kronos:
+        condition: service_healthy
+    expose:
+      - "8000"
+    networks:
+      - app
+
+  kronos:
+    build:
+      context: .
+      dockerfile: Dockerfile.kronos
+    image: market-terminal:kronos-cpu
+    restart: unless-stopped
+    init: true
+    environment:
+      QUANTGLASS_WORKER_MODE: live
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      TOKENIZERS_PARALLELISM: "false"
+      HF_HOME: /models/huggingface
+    volumes:
+      - kronos_models:/models
+    expose:
+      - "8004"
+    networks:
+      - app
+    deploy:
+      resources:
+        limits:
+          cpus: "1.25"
+          memory: 5G
+
+volumes:
+  market_terminal_data:
+  quantglass_data:
+  kronos_models:
+
+networks:
+  app:
+    driver: bridge
