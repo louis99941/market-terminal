@@ -10,7 +10,7 @@ SPEC = WorkerSpec(
     default_adapter_type="kline_foundation",
     default_model_id="kronos-small",
     default_vram_mb=1500.0,
-    supports_cuda=True,
+    supports_cuda=False,
     version="1.0.0",
 )
 
