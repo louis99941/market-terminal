@@ -23,6 +23,10 @@ jobs:
           node-version: "22"
       - name: Compile Python modules
         run: python -m compileall -q server.py watchlist_news.py forecast_engine/gateway forecast_engine/workers
+      - name: Validate Gateway configuration schema
+        run: |
+          pip install "pydantic>=2.9,<3.0" "pyyaml>=6.0"
+          PYTHONPATH=forecast_engine python -c "from gateway.core.config import load_models_registry; r=load_models_registry('forecast_engine/configs/models.registry.yaml'); print(r.model_dump()); assert len(r.models) == 1"
       - name: Check frontend JavaScript syntax
         run: |
           node --check site/public/data.js
