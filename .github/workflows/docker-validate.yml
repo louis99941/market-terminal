@@ -1,0 +1,44 @@
+name: Docker branch validation
+
+on:
+  push:
+    branches: [docker]
+  pull_request:
+    branches: [docker]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Compile Python modules
+        run: python -m compileall -q server.py watchlist_news.py forecast_engine/gateway forecast_engine/workers
+      - name: Check frontend JavaScript syntax
+        run: |
+          node --check site/public/data.js
+          node --check site/public/app.js
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Smoke-test web server
+        run: |
+          python server.py --host 127.0.0.1 --port 4173 > /tmp/market-terminal.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            if python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4173/api/health', timeout=2).read().decode())"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/market-terminal.log
+          exit 1
