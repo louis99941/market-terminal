@@ -178,3 +178,16 @@ flowchart LR
 
 1. **雙向借券最佳利率評估**（獨立模組 → alpha）
 2. **財經網紅投資團隊**
+
+
+## Docker deployment (single-model CPU mode)
+
+A Docker Compose deployment is available on the `docker` branch. It runs the web application, QuantGlass Gateway, and one CPU-only Kronos-small worker.
+
+See [Docker deployment guide](docs/docker.md) for requirements, startup commands, persistent volumes, and resource tuning.
+
+```bash
+cp .env.example .env
+docker compose build
+docker compose up -d
+```
