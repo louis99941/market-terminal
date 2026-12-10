@@ -7,9 +7,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 import gc
 import inspect
+import logging
 import os
 import sys
 import time
+import uuid
 from typing import Any, Awaitable, Callable, Literal, Sequence
 
 from fastapi import FastAPI, HTTPException
@@ -29,6 +31,9 @@ from workers.common.umac_schema import (
     UnloadResponse,
     WorkerModeLiteral,
 )
+
+logger = logging.getLogger(__name__)
+
 
 TIMEFRAME_DELTAS: dict[TimeframeLiteral, timedelta] = {
     "1m": timedelta(minutes=1),
@@ -222,15 +227,41 @@ def create_worker_app(
                     "active_params": dict(active_params.get(req.model_id, {})),
                     "active_version": active_versions.get(req.model_id, spec.version),
                 }
-            async with predict_lock:
-                if inspect.iscoroutinefunction(live_predictor):
-                    resp = await live_predictor(req, runtime_ctx)
-                else:
-                    res = await asyncio.to_thread(live_predictor, req, runtime_ctx)
-                    resp = await res if inspect.iscoroutine(res) else res  # type: ignore[assignment]
-            async with state_lock:
-                loaded_models[req.model_id] = float(resp.vram_peak_mb)
-            return resp
+            request_id = str((req.params or {}).get("_trace_id") or uuid.uuid4().hex[:12])
+            queue_started = time.perf_counter()
+            queue_wait_ms = 0.0
+            inference_started = 0.0
+            status = "error"
+            logger.info(
+                "inference_received request_id=%s worker=%s model=%s symbol=%s timeframe=%s horizon=%s",
+                request_id, spec.worker_group, req.model_id, req.symbol, req.timeframe, req.horizon,
+            )
+            try:
+                async with predict_lock:
+                    inference_started = time.perf_counter()
+                    queue_wait_ms = round((inference_started - queue_started) * 1000.0, 3)
+                    logger.info(
+                        "inference_started request_id=%s worker=%s model=%s queue_wait_ms=%.3f",
+                        request_id, spec.worker_group, req.model_id, queue_wait_ms,
+                    )
+                    if inspect.iscoroutinefunction(live_predictor):
+                        resp = await live_predictor(req, runtime_ctx)
+                    else:
+                        res = await asyncio.to_thread(live_predictor, req, runtime_ctx)
+                        resp = await res if inspect.iscoroutine(res) else res  # type: ignore[assignment]
+                async with state_lock:
+                    loaded_models[req.model_id] = float(resp.vram_peak_mb)
+                status = "ok"
+                return resp
+            finally:
+                finished = time.perf_counter()
+                active_ms = ((finished - inference_started) * 1000.0) if inference_started else 0.0
+                total_ms = (finished - t0) * 1000.0
+                logger.info(
+                    "inference_finished request_id=%s worker=%s model=%s status=%s queue_wait_ms=%.3f inference_ms=%.3f total_ms=%.3f",
+                    request_id, spec.worker_group, req.model_id, status,
+                    queue_wait_ms, active_ms, total_ms,
+                )
 
         # Mock mode: deterministic UMAC response + simulated per-model VRAM tracking
         async with state_lock:
