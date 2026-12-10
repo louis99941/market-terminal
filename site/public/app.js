@@ -3689,6 +3689,9 @@
         const picked = snap.forecast.enabledModels.filter((id) => validIds.has(id));
         state.forecast.enabledModels = new Set(picked);
       }
+      if (!FORECAST_GROUPS.some((group) => group.id === state.forecast.activeGroup)) {
+        state.forecast.activeGroup = 'composite';
+      }
     }
 
     fibOverrides.clear();
