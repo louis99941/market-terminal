@@ -1,15 +1,13 @@
-# Forecast Engine (QuantGlass 4-Model Worker Stack)
+# Forecast Engine (QuantGlass single-model Docker profile)
 
-Optional AI probabilistic forecasting subsystem for `market-terminal`. Runs a FastAPI control-plane gateway alongside three isolated worker environments serving four bundled models.
+Optional AI probabilistic forecasting subsystem for `market-terminal`. The Docker profile runs a FastAPI control-plane gateway and one isolated Kronos-small worker.
 
 ## Bundled Models & Port Map
 
 | Service | Environment | Port | Models |
 | :--- | :--- | :---: | :--- |
 | Gateway Control Plane | `.venv-gateway` | `8000` | Routing, DuckDB cache, VRAM arbiter |
-| Trainable Worker | `.venv-trainable` | `8002` | `neuralforecast-nhits`, `darts-conformal` |
 | Kronos Worker | `.venv-kronos` | `8004` | `kronos-small` (`NeoQuasar/Kronos-small`) |
-| AutoGluon Worker | `.venv-autogluon` | `8006` | `autogluon-tabular` |
 
 ## Setup
 
@@ -41,3 +39,10 @@ To launch the services from the repository root, use `start_models.bat` (Windows
 ## Documentation
 
 See [docs/forecast-engine.md](../docs/forecast-engine.md) for full architecture, API endpoints, and model parameters.
+
+
+## Docker profile
+
+The `docker` branch ships a three-container deployment with the web service, Gateway, and a CPU-only Kronos-small worker. The deployment uses the Compose service DNS name `kronos` for the worker endpoint and persists DuckDB and model cache data in named volumes.
+
+See [../docs/docker.md](../docs/docker.md). The legacy multi-worker setup scripts remain available for non-Docker development, but the Docker registry and frontend expose Kronos-small only.
