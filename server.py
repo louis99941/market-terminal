@@ -94,7 +94,7 @@ def _persist_kronos_params(params: dict | None) -> None:
         }
         encoded = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False)
         tmp_file = KRONOS_PARAMS_FILE.with_name(KRONOS_PARAMS_FILE.name + ".tmp")
-        tmp_file.write_text(encoded + "\\n", encoding="utf-8")
+        tmp_file.write_text(encoded + "\n", encoding="utf-8")
         os.replace(tmp_file, KRONOS_PARAMS_FILE)
 VALID_PORTFOLIO_MARKETS = ("TW", "TWO", "US", "JP")
 PORTFOLIO_MARKET_CURRENCY = {"TW": "TWD", "TWO": "TWD", "US": "USD", "JP": "JPY"}
