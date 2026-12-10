@@ -494,7 +494,6 @@ class ModelRegistryManager:
             updated_params = dict(entry.default_params)
             updated_params.update(sanitized)
         entry.default_params = updated_params
-        self._persist_model_params(model_id, updated_params)
         if role is not None:
             entry.role = role
         await self._notify_worker_reload(entry, replace=replace_params)
@@ -539,7 +538,6 @@ class ModelRegistryManager:
                 reason="Reset parameters to defaults",
                 replace_params=True,
             )
-            self._persist_model_params(entry.model_id, None)
             reset_models.append(updated)
         return reset_models
 
