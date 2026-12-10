@@ -2,7 +2,7 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app/forecast_engine
-COPY forecast_engine/envs/gateway.requirements.txt /tmp/requirements.txt
+COPY forecast_engine/envs/gateway.docker.requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
  && pip install --no-cache-dir -r /tmp/requirements.txt
 COPY forecast_engine/ ./
