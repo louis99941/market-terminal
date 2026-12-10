@@ -1,6 +1,7 @@
 # CPU-only Kronos worker. PyTorch is resolved from PyPI for the target platform;
 # CUDA-specific package indexes are intentionally not configured.
 FROM python:3.12-slim
+ARG KRONOS_COMMIT=67b630e67f6a18c9e9be918d9b4337c960db1e9a
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
     TOKENIZERS_PARALLELISM=false
@@ -10,12 +11,19 @@ RUN pip install --no-cache-dir --upgrade pip \
  && grep -vE '^(--extra-index-url|torch([<=>~!].*)?)$' /tmp/kronos.requirements.txt > /tmp/kronos-runtime.txt \
  && pip install --no-cache-dir "torch>=2.6" \
  && pip install --no-cache-dir -r /tmp/kronos-runtime.txt \
- && apt-get update && apt-get install -y --no-install-recommends git \
+ && apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+ && mkdir -p /tmp/Kronos third_party /models \
+ && git -C /tmp/Kronos init \
+ && git -C /tmp/Kronos remote add origin https://github.com/shiyu-coder/Kronos.git \
+ && git -C /tmp/Kronos fetch --depth 1 origin "${KRONOS_COMMIT}" \
+ && git -C /tmp/Kronos checkout --detach FETCH_HEAD \
+ && rm -rf /tmp/Kronos/.git \
+ && mv /tmp/Kronos third_party/Kronos \
+ && apt-get purge -y git \
+ && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 COPY forecast_engine/ ./
-RUN mkdir -p third_party /models \
- && git clone --depth 1 https://github.com/shiyu-coder/Kronos.git third_party/Kronos \
- && useradd --system --uid 10003 --create-home kronos \
+RUN useradd --system --uid 10003 --create-home kronos \
  && chown -R kronos:kronos /models
 USER kronos
 EXPOSE 8004
