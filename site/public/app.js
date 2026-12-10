@@ -101,16 +101,12 @@
   const FORECAST_MODELS = Array.isArray(QG_MODELS) && QG_MODELS.length
     ? QG_MODELS
     : [
-        { id: 'kronos-small', shortName: 'Kronos', label: 'Kronos K線', group: 'tech', color: '#38bdf8' },
-        { id: 'darts-conformal', shortName: 'Darts', label: 'Darts 保形', group: 'tech', color: '#22d3ee' },
-        { id: 'neuralforecast-nhits', shortName: 'xLSTM', label: 'xLSTM 總經', group: 'macro', color: '#c084fc' },
-        { id: 'autogluon-tabular', shortName: 'AutoGluon', label: 'AutoGluon 表格', group: 'macro', color: '#f472b6' }
+        { id: 'kronos-small', shortName: 'Kronos', label: 'Kronos K線', group: 'tech', color: '#38bdf8' }
       ];
 
   const FORECAST_GROUPS = [
-    { id: 'composite', label: (QG_GROUPS && QG_GROUPS.composite && QG_GROUPS.composite.label) || '綜合', color: 'var(--accent)' },
-    { id: 'tech', label: (QG_GROUPS && QG_GROUPS.tech && QG_GROUPS.tech.label) || 'K棒', color: '#38bdf8' },
-    { id: 'macro', label: (QG_GROUPS && QG_GROUPS.macro && QG_GROUPS.macro.label) || '總經', color: '#c084fc' }
+    { id: 'composite', label: (QG_GROUPS && QG_GROUPS.composite && QG_GROUPS.composite.label) || 'Kronos', color: 'var(--accent)' },
+    { id: 'tech', label: (QG_GROUPS && QG_GROUPS.tech && QG_GROUPS.tech.label) || 'K棒', color: '#38bdf8' }
   ];
 
   const state = {
@@ -135,12 +131,12 @@
     forecast: {
       useMcFallback: false,
       activeGroup: 'composite',
-      visibleGroups: { composite: true, tech: true, macro: true },
+      visibleGroups: { composite: true, tech: true, macro: false },
       enabledModels: new Set(FORECAST_MODELS.map((m) => m.id)),
       qgOnline: false,
       qgStarting: false,
       qgReadyCount: 0,
-      qgTotalCount: 4,
+      qgTotalCount: 2,
       qgWorkers: {},
       qgError: null,
       isStreaming: false,
@@ -2779,7 +2775,7 @@
       let leftText = '';
       if (fc.qgStarting) {
         const rc = Number.isFinite(fc.qgReadyCount) ? fc.qgReadyCount : 0;
-        const tc = Number.isFinite(fc.qgTotalCount) && fc.qgTotalCount > 0 ? fc.qgTotalCount : 4;
+        const tc = Number.isFinite(fc.qgTotalCount) && fc.qgTotalCount > 0 ? fc.qgTotalCount : 2;
         leftText = t('models.starting4Models', { ready: rc, total: tc }, `啟動 4 模型服務 (${rc}/${tc} 就緒)…`);
       } else if (fc.isStreaming) {
         leftText = fc.progressText || t('models.streamingProgress', { active: totalActive, total: fc.enabledModels.size }, `推論串流中 (${totalActive}/${fc.enabledModels.size})…`);
