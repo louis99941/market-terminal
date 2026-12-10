@@ -1,4 +1,4 @@
-vram_budget_mb: 0.0
+vram_budget_mb: 1.0
 safety_margin_mb: 0.0
 models:
   - model_id: "kronos-small"
