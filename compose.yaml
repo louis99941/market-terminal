@@ -17,9 +17,6 @@ services:
       APP_DATA_DIR: /app/data
     volumes:
       - market_terminal_data:/app/data
-    depends_on:
-      gateway:
-        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4173/api/health', timeout=3)"]
       interval: 30s
