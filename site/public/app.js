@@ -4000,7 +4000,6 @@
     }
   }
 
-  const KRONOS_PARAM_STORAGE_KEY = 'quantglass.kronos.params.v1';
   let kronosParamSchema = [];
   let kronosParamValues = {};
   let kronosParamReady = false;
@@ -4011,16 +4010,6 @@
     if (!el) return;
     el.textContent = message;
     el.className = 'sb-status mono' + (kind ? ' ' + kind : '');
-  }
-
-  function readSavedKronosParams() {
-    try {
-      const raw = localStorage.getItem(KRONOS_PARAM_STORAGE_KEY);
-      const value = raw ? JSON.parse(raw) : null;
-      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-    } catch (_) {
-      return null;
-    }
   }
 
   function renderKronosParamControls() {
@@ -4087,21 +4076,10 @@
       const model = (payload.models || []).find((item) => item.model_id === 'kronos-small');
       if (!model) throw new Error('Gateway 尚未註冊 kronos-small');
       kronosParamSchema = Array.isArray(model.param_schema) ? model.param_schema : [];
-      const saved = readSavedKronosParams();
-      kronosParamValues = Object.assign({}, model.default_params || {}, saved || {});
+      kronosParamValues = Object.assign({}, model.default_params || {});
       kronosParamReady = true;
       renderKronosParamControls();
-      setKronosParamStatus(saved ? '已載入本機保存的設定' : '已載入 Gateway 預設參數', 'ok');
-      if (saved) {
-        const applyResponse = await fetch('/api/qg/registry/reload-params', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model_id: 'kronos-small', params: saved, reason: 'Restore browser-saved Kronos inference settings' })
-        });
-        const applyPayload = await applyResponse.json();
-        if (!applyResponse.ok) throw new Error(applyPayload.detail || applyPayload.error || ('HTTP ' + applyResponse.status));
-        setKronosParamStatus('已重新套用本機保存的設定', 'ok');
-      }
+      setKronosParamStatus('已載入伺服器 Volume 保存的設定', 'ok');
     } catch (error) {
       setKronosParamStatus('載入失敗：' + String(error && error.message || error), 'err');
     } finally {
@@ -4126,10 +4104,9 @@
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || payload.error || ('HTTP ' + response.status));
-      localStorage.setItem(KRONOS_PARAM_STORAGE_KEY, JSON.stringify(values));
       kronosParamValues = values;
       renderKronosParamControls();
-      setKronosParamStatus('設定已套用；後續推論將使用新參數。', 'ok');
+      setKronosParamStatus('設定已寫入伺服器 Volume；後續推論將使用新參數。', 'ok');
     } catch (error) {
       setKronosParamStatus('套用失敗：' + String(error && error.message || error), 'err');
     } finally {
@@ -4145,11 +4122,10 @@
       const response = await fetch('/api/qg/registry/reset-params?model_id=kronos-small', { method: 'POST' });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || payload.error || ('HTTP ' + response.status));
-      localStorage.removeItem(KRONOS_PARAM_STORAGE_KEY);
       const model = (payload.models || []).find((item) => item.model_id === 'kronos-small');
       if (model) kronosParamValues = Object.assign({}, model.default_params || {});
       renderKronosParamControls();
-      setKronosParamStatus('已恢復 Gateway YAML 預設值。', 'ok');
+      setKronosParamStatus('已恢復預設值，並清除 Volume 中的自訂覆寫。', 'ok');
     } catch (error) {
       setKronosParamStatus('恢復失敗：' + String(error && error.message || error), 'err');
     } finally {
