@@ -4000,6 +4000,163 @@
     }
   }
 
+  const KRONOS_PARAM_STORAGE_KEY = 'quantglass.kronos.params.v1';
+  let kronosParamSchema = [];
+  let kronosParamValues = {};
+  let kronosParamReady = false;
+  let kronosParamBusy = false;
+
+  function setKronosParamStatus(message, kind) {
+    const el = document.getElementById('sbKronosParamStatus');
+    if (!el) return;
+    el.textContent = message;
+    el.className = 'sb-status mono' + (kind ? ' ' + kind : '');
+  }
+
+  function readSavedKronosParams() {
+    try {
+      const raw = localStorage.getItem(KRONOS_PARAM_STORAGE_KEY);
+      const value = raw ? JSON.parse(raw) : null;
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function renderKronosParamControls() {
+    const host = document.getElementById('sbKronosParamFields');
+    if (!host) return;
+    if (!kronosParamReady || !kronosParamSchema.length) {
+      host.innerHTML = '<div class="sb-status">目前無法取得 Kronos 參數規格，請確認 Gateway 已連線。</div>';
+      return;
+    }
+    host.innerHTML = kronosParamSchema.map((spec) => {
+      const key = String(spec.key || '');
+      const value = kronosParamValues[key] !== undefined ? kronosParamValues[key] : spec.default;
+      const label = escapeHtml(spec.label || key);
+      const description = spec.description ? '<small class="sb-status">' + escapeHtml(spec.description) + '</small>' : '';
+      if (spec.type === 'bool') {
+        return '<label class="sb-check"><span>' + label + '</span><input type="checkbox" data-kronos-param="' + escapeHtml(key) + '" ' + (value ? 'checked' : '') + ' /></label>' + description;
+      }
+      if (spec.type === 'select') {
+        const options = (Array.isArray(spec.options) ? spec.options : []).map((option) => {
+          const text = String(option);
+          return '<option value="' + escapeHtml(text) + '" ' + (String(value) === text ? 'selected' : '') + '>' + escapeHtml(text) + '</option>';
+        }).join('');
+        return '<label class="sb-field"><span>' + label + '</span><select class="sb-select mono" data-kronos-param="' + escapeHtml(key) + '">' + options + '</select></label>' + description;
+      }
+      const inputType = spec.type === 'float' ? 'number' : 'number';
+      const step = spec.step !== undefined ? spec.step : (spec.type === 'float' ? '0.05' : '1');
+      const min = spec.min !== undefined ? ' min="' + escapeHtml(String(spec.min)) + '"' : '';
+      const max = spec.max !== undefined ? ' max="' + escapeHtml(String(spec.max)) + '"' : '';
+      return '<label class="sb-field"><span>' + label + '</span><input class="sb-select mono" type="' + inputType + '" data-kronos-param="' + escapeHtml(key) + '" value="' + escapeHtml(String(value)) + '" step="' + escapeHtml(String(step)) + '"' + min + max + ' /></label>' + description;
+    }).join('');
+    const auto = host.querySelector('[data-kronos-param="auto_profile"]');
+    const syncAuto = () => {
+      const manual = host.querySelectorAll('[data-kronos-param]:not([data-kronos-param="auto_profile"])');
+      manual.forEach((el) => { el.disabled = Boolean(auto && auto.checked); });
+    };
+    if (auto) auto.addEventListener('change', syncAuto);
+    syncAuto();
+  }
+
+  function collectKronosParamValues() {
+    const host = document.getElementById('sbKronosParamFields');
+    const values = {};
+    if (!host) return values;
+    host.querySelectorAll('[data-kronos-param]').forEach((el) => {
+      const key = el.dataset.kronosParam;
+      const spec = kronosParamSchema.find((item) => item.key === key);
+      if (!spec) return;
+      if (spec.type === 'bool') values[key] = Boolean(el.checked);
+      else if (spec.type === 'int') values[key] = Number.parseInt(el.value, 10);
+      else if (spec.type === 'float') values[key] = Number.parseFloat(el.value);
+      else values[key] = el.value;
+    });
+    return values;
+  }
+
+  async function loadKronosParamSettings() {
+    if (kronosParamBusy) return;
+    kronosParamBusy = true;
+    setKronosParamStatus('正在讀取 Gateway 模型設定…');
+    try {
+      const response = await fetch('/api/qg/registry/models?timeframe=1d&horizon=' + encodeURIComponent(state.mcHorizon || 30), { cache: 'no-store' });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || payload.error || ('HTTP ' + response.status));
+      const model = (payload.models || []).find((item) => item.model_id === 'kronos-small');
+      if (!model) throw new Error('Gateway 尚未註冊 kronos-small');
+      kronosParamSchema = Array.isArray(model.param_schema) ? model.param_schema : [];
+      const saved = readSavedKronosParams();
+      kronosParamValues = Object.assign({}, model.default_params || {}, saved || {});
+      kronosParamReady = true;
+      renderKronosParamControls();
+      setKronosParamStatus(saved ? '已載入本機保存的設定' : '已載入 Gateway 預設參數', 'ok');
+      if (saved) {
+        const applyResponse = await fetch('/api/qg/registry/reload-params', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model_id: 'kronos-small', params: saved, reason: 'Restore browser-saved Kronos inference settings' })
+        });
+        const applyPayload = await applyResponse.json();
+        if (!applyResponse.ok) throw new Error(applyPayload.detail || applyPayload.error || ('HTTP ' + applyResponse.status));
+        setKronosParamStatus('已重新套用本機保存的設定', 'ok');
+      }
+    } catch (error) {
+      setKronosParamStatus('載入失敗：' + String(error && error.message || error), 'err');
+    } finally {
+      kronosParamBusy = false;
+    }
+  }
+
+  async function saveKronosParamSettings() {
+    if (kronosParamBusy || !kronosParamReady) return;
+    const values = collectKronosParamValues();
+    if (Object.values(values).some((value) => typeof value === 'number' && !Number.isFinite(value))) {
+      setKronosParamStatus('請確認所有數值欄位皆為有效數字。', 'err');
+      return;
+    }
+    kronosParamBusy = true;
+    setKronosParamStatus('正在套用推論參數…');
+    try {
+      const response = await fetch('/api/qg/registry/reload-params', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: 'kronos-small', params: values, reason: 'Kronos inference settings updated from UI' })
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || payload.error || ('HTTP ' + response.status));
+      localStorage.setItem(KRONOS_PARAM_STORAGE_KEY, JSON.stringify(values));
+      kronosParamValues = values;
+      renderKronosParamControls();
+      setKronosParamStatus('設定已套用；後續推論將使用新參數。', 'ok');
+    } catch (error) {
+      setKronosParamStatus('套用失敗：' + String(error && error.message || error), 'err');
+    } finally {
+      kronosParamBusy = false;
+    }
+  }
+
+  async function resetKronosParamSettings() {
+    if (kronosParamBusy) return;
+    kronosParamBusy = true;
+    setKronosParamStatus('正在恢復 Gateway 預設參數…');
+    try {
+      const response = await fetch('/api/qg/registry/reset-params?model_id=kronos-small', { method: 'POST' });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || payload.error || ('HTTP ' + response.status));
+      localStorage.removeItem(KRONOS_PARAM_STORAGE_KEY);
+      const model = (payload.models || []).find((item) => item.model_id === 'kronos-small');
+      if (model) kronosParamValues = Object.assign({}, model.default_params || {});
+      renderKronosParamControls();
+      setKronosParamStatus('已恢復 Gateway YAML 預設值。', 'ok');
+    } catch (error) {
+      setKronosParamStatus('恢復失敗：' + String(error && error.message || error), 'err');
+    } finally {
+      kronosParamBusy = false;
+    }
+  }
+
   function renderSidebarModelsPanel() {
     const fc = state.forecast;
     const badge = document.getElementById('sbQgStateBadge');
@@ -4376,6 +4533,10 @@
   }
 
   function bindControls() {
+    const saveKronosBtn = document.getElementById('sbBtnSaveKronosParams');
+    if (saveKronosBtn) saveKronosBtn.addEventListener('click', saveKronosParamSettings);
+    const resetKronosBtn = document.getElementById('sbBtnResetKronosParams');
+    if (resetKronosBtn) resetKronosBtn.addEventListener('click', resetKronosParamSettings);
     bindSymbolSearch();
     bindChartParamInputs();
     bindSidebarControls();
@@ -5403,6 +5564,7 @@
   hydrateCrossAssetsAndMacro();
   loadWatchlist();
   probeQuantGlassHealth(true);
+  loadKronosParamSettings();
   healthRenderTimer = setInterval(evaluateAndRenderHealth, 30000);
   priceAutoRefreshTimer = setInterval(autoRefreshMarketPrices, PRICE_AUTO_REFRESH_MS);
 
