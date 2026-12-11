@@ -261,6 +261,11 @@ def create_worker_app(
                     loaded_models[req.model_id] = float(resp.vram_peak_mb)
                 status = "ok"
                 return resp
+            except Exception as exc:
+                if cancellation_event.is_set():
+                    status = "cancelled"
+                    raise HTTPException(status_code=409, detail="Inference cancelled") from exc
+                raise
             finally:
                 active_cancel_events.pop(request_id, None)
                 finished = time.perf_counter()
