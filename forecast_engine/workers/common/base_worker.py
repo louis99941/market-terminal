@@ -244,6 +244,9 @@ def create_worker_app(
             )
             try:
                 async with predict_lock:
+                    if cancellation_event.is_set():
+                        status = "cancelled"
+                        raise HTTPException(status_code=409, detail="Inference cancelled")
                     inference_started = time.perf_counter()
                     queue_wait_ms = round((inference_started - queue_started) * 1000.0, 3)
                     logger.info(
