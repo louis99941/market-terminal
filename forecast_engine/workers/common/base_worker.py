@@ -10,6 +10,7 @@ import inspect
 import logging
 import os
 import sys
+import threading
 import time
 import uuid
 from typing import Any, Awaitable, Callable, Literal, Sequence
@@ -183,6 +184,7 @@ def create_worker_app(
     loaded_models: dict[str, float] = {}
     active_params: dict[str, dict[str, Any]] = {}
     active_versions: dict[str, str] = {}
+    active_cancel_events: dict[str, threading.Event] = {}
 
     def _current_mode() -> WorkerModeLiteral:
         raw = os.getenv("QUANTGLASS_WORKER_MODE", "mock").strip().lower()
@@ -228,6 +230,10 @@ def create_worker_app(
                     "active_version": active_versions.get(req.model_id, spec.version),
                 }
             request_id = str((req.params or {}).get("_trace_id") or uuid.uuid4().hex[:12])
+            cancellation_event = threading.Event()
+            active_cancel_events[request_id] = cancellation_event
+            runtime_ctx["request_id"] = request_id
+            runtime_ctx["cancel_event"] = cancellation_event
             queue_started = time.perf_counter()
             queue_wait_ms = 0.0
             inference_started = 0.0
@@ -249,11 +255,14 @@ def create_worker_app(
                     else:
                         res = await asyncio.to_thread(live_predictor, req, runtime_ctx)
                         resp = await res if inspect.iscoroutine(res) else res  # type: ignore[assignment]
+                    if cancellation_event.is_set():
+                        raise HTTPException(status_code=409, detail="Inference cancelled")
                 async with state_lock:
                     loaded_models[req.model_id] = float(resp.vram_peak_mb)
                 status = "ok"
                 return resp
             finally:
+                active_cancel_events.pop(request_id, None)
                 finished = time.perf_counter()
                 active_ms = ((finished - inference_started) * 1000.0) if inference_started else 0.0
                 total_ms = (finished - t0) * 1000.0
@@ -304,6 +313,23 @@ def create_worker_app(
             device=target_device,
             is_mock=True,
         )
+
+    @app.post("/cancel")
+    async def post_cancel(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Request cooperative cancellation of an active inference."""
+        request_id = str((payload or {}).get("request_id") or "").strip()
+        if request_id:
+            event = active_cancel_events.get(request_id)
+            if event is None:
+                return {"status": "not_found", "request_id": request_id, "cancelled": 0}
+            event.set()
+            return {"status": "cancellation_requested", "request_id": request_id, "cancelled": 1}
+
+        # Backward-compatible empty-body cancellation: stop all active requests
+        # on this dedicated worker. Kronos is serialized, so this is normally one.
+        for event in tuple(active_cancel_events.values()):
+            event.set()
+        return {"status": "cancellation_requested", "cancelled": len(active_cancel_events)}
 
     @app.post("/unload", response_model=UnloadResponse)
     async def post_unload(req: UnloadRequest | None = None) -> UnloadResponse:
