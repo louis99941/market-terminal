@@ -77,14 +77,28 @@ class ModelEntry(BaseModel):
         """Resolve request-local presets without mutating the shared registry."""
         params = dict(self.default_params)
         if params.get("auto_profile", False):
-            params.update(
-                model_profile_params(
-                    self.model_id,
-                    timeframe,
-                    horizon,
-                    model_type=params.get("model_type"),
+            # Kronos CPU inference on small ARM VPS instances needs a bounded
+            # profile; the generic profile is tuned for the RTX 2060 GPU target.
+            if self.model_id == "kronos-small" and self.device_preference == "cpu":
+                params.update(
+                    {
+                        "max_context": 256,
+                        "sample_count": 16,
+                        "sample_batch_size": 2,
+                        "temperature": 1.0,
+                        "top_p": 0.9,
+                        "top_k": 0,
+                    }
                 )
-            )
+            else:
+                params.update(
+                    model_profile_params(
+                        self.model_id,
+                        timeframe,
+                        horizon,
+                        model_type=params.get("model_type"),
+                    )
+                )
         return params
 
     @field_validator("worker_url")
