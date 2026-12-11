@@ -186,11 +186,12 @@ class VramArbiter:
 
         return base_timeout
 
-    async def _try_cancel_worker(self, base_url: str) -> None:
+    async def _try_cancel_worker(self, base_url: str, request_id: str | None = None) -> None:
         try:
+            payload = {"request_id": request_id} if request_id else {}
             await self.http_client.post(
                 f"{base_url.rstrip('/')}/cancel",
-                json={},
+                json=payload,
                 timeout=httpx.Timeout(2.0),
             )
         except Exception:
@@ -199,16 +200,21 @@ class VramArbiter:
     async def _post_predict(self, base_url: str, req: PredictRequest) -> PredictResponse:
         url = f"{base_url.rstrip('/')}/predict"
         effective_timeout = self._compute_predict_timeout(req)
+        request_id = str((req.params or {}).get("_trace_id") or "").strip() or None
         try:
             resp = await self.http_client.post(
                 url,
                 json=req.model_dump(mode="json"),
                 timeout=httpx.Timeout(effective_timeout),
             )
+        except asyncio.CancelledError:
+            # A disconnected SSE client must not leave the worker computing.
+            await asyncio.shield(self._try_cancel_worker(base_url, request_id))
+            raise
         except httpx.TimeoutException as exc:
             mid_lower = req.model_id.lower()
-            if "neuralforecast" in mid_lower or "autogluon" in mid_lower:
-                await self._try_cancel_worker(base_url)
+            if mid_lower == "kronos-small" or "neuralforecast" in mid_lower or "autogluon" in mid_lower:
+                await self._try_cancel_worker(base_url, request_id)
             detail = str(exc).strip()
             msg = f"Worker {base_url} timed out after {effective_timeout:.0f}s for {req.model_id}"
             if detail:
