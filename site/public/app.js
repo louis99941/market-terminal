@@ -249,7 +249,7 @@
   let qgHealthPollTimer = null;
   let qgHealthPollAttempts = 0;
   let qgAutoStartAttempted = false;
-  const PRICE_AUTO_REFRESH_MS = 2 * 60 * 1000;
+  const PRICE_AUTO_REFRESH_MS = 30 * 1000;
   let priceAutoRefreshTimer = null;
   let priceAutoRefreshInFlight = false;
 
