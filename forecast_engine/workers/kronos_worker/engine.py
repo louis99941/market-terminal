@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 import gc
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
@@ -118,7 +119,7 @@ def _get_kronos_bundle(model_variant: str, target_device: str) -> dict[str, Any]
         except Exception as exc:
             raise RuntimeError(
                 "Kronos model is not fully available in the local Hugging Face "
-                f"cache (HF_HOME={__import__('os').environ.get('HF_HOME', '')!r}). "
+                f"cache (HF_HOME={os.environ.get('HF_HOME', '')!r}). "
                 "Network downloads are disabled; verify the model and tokenizer "
                 "cache before starting inference."
             ) from exc
