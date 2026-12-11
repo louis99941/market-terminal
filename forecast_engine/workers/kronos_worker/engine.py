@@ -102,10 +102,33 @@ def _get_kronos_bundle(model_variant: str, target_device: str) -> dict[str, Any]
                 torch.cuda.empty_cache()
 
         tok_repo = _resolve_tokenizer_repo(model_variant)
-        tokenizer = KronosTokenizer.from_pretrained(tok_repo)
-        model = Kronos.from_pretrained(model_variant)
+        logger.info(
+            "kronos_model_cache_load_start variant=%s tokenizer=%s cache_mode=local_only",
+            model_variant, tok_repo,
+        )
+        try:
+            tokenizer = KronosTokenizer.from_pretrained(
+                tok_repo,
+                local_files_only=True,
+            )
+            model = Kronos.from_pretrained(
+                model_variant,
+                local_files_only=True,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                "Kronos model is not fully available in the local Hugging Face "
+                f"cache (HF_HOME={__import__('os').environ.get('HF_HOME', '')!r}). "
+                "Network downloads are disabled; verify the model and tokenizer "
+                "cache before starting inference."
+            ) from exc
+
         tokenizer = tokenizer.to(target_device).eval()
         model = model.to(target_device).eval()
+        logger.info(
+            "kronos_model_cache_load_complete variant=%s tokenizer=%s cache_mode=local_only",
+            model_variant, tok_repo,
+        )
 
         bundle = {
             "tokenizer": tokenizer,
