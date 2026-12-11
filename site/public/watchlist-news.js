@@ -642,7 +642,7 @@
       if (this._bootPreloadTimer) clearTimeout(this._bootPreloadTimer);
       this._bootPreloadTimer = setTimeout(() => {
         this._fetchNews({ silent: true, bootPreload: true });
-        // Start 12-minute polling
+        // Start 5-minute polling
         this._startPolling();
       }, 4000);
     },
@@ -729,7 +729,7 @@
         if (!this._state.isOpen && !document.hidden) {
           this._fetchNews({ silent: true });
         }
-      }, 720000); // 12 minutes
+      }, 300000); // 5 minutes
     },
 
     _setLoadingState(isLoading) {
