@@ -160,6 +160,7 @@ def run_kronos_forecast(
     req: PredictRequest,
     runtime_params: dict[str, Any] | None = None,
     version: str = "1.0.0",
+    cancel_event: threading.Event | None = None,
 ) -> PredictResponse:
     """Run real shiyu-coder/Kronos Transformer autoregressive sampling returning raw sample_paths and quantiles."""
     import torch
@@ -278,6 +279,8 @@ def run_kronos_forecast(
                 post_buffer[:, :buffer_len] = x_token[1][:, start_idx : start_idx + buffer_len]
 
             for step_i in range(req.horizon):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Kronos inference cancelled")
                 current_seq_len = initial_seq_len + step_i
                 window_len = min(current_seq_len, max_ctx)
                 if current_seq_len <= max_ctx:
@@ -322,10 +325,19 @@ def run_kronos_forecast(
             return np.maximum(1e-4, close_norm * (float(x_std[3]) + 1e-5) + float(x_mean[3]))
 
     def _sample_paths(run_dev: str, bnd: dict[str, Any]) -> np.ndarray:
-        return np.concatenate([
-            _run_autoregressive(run_dev, bnd, min(sample_batch_size, sample_count - offset), offset)
-            for offset in range(0, sample_count, sample_batch_size)
-        ], axis=0)
+        batches: list[np.ndarray] = []
+        for offset in range(0, sample_count, sample_batch_size):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Kronos inference cancelled")
+            batches.append(
+                _run_autoregressive(
+                    run_dev,
+                    bnd,
+                    min(sample_batch_size, sample_count - offset),
+                    offset,
+                )
+            )
+        return np.concatenate(batches, axis=0)
 
     try:
         paths = _sample_paths(torch_dev, bundle)
@@ -378,4 +390,11 @@ async def kronos_live_predictor(req: PredictRequest, runtime_ctx: dict[str, Any]
 
     active_params = dict(runtime_ctx.get("active_params", {}))
     version = str(runtime_ctx.get("active_version", "1.0.0"))
-    return await asyncio.to_thread(run_kronos_forecast, req, active_params, version)
+    cancel_event = runtime_ctx.get("cancel_event")
+    return await asyncio.to_thread(
+        run_kronos_forecast,
+        req,
+        active_params,
+        version,
+        cancel_event,
+    )
