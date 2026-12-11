@@ -15,7 +15,7 @@ models:
     role: "champion"
     default_params:
       auto_profile: true
-      sample_batch_size: 1
+      sample_batch_size: 2
       model_variant: NeoQuasar/Kronos-small
       sample_count: 16
       temperature: 1.0
