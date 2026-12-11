@@ -7,6 +7,12 @@ on:
     branches: [docker]
   workflow_dispatch:
 
+# A newer run on the same ref supersedes an older run. This prevents an
+# older, slower build from publishing over the image produced by a newer commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -48,7 +54,7 @@ jobs:
           exit 1
 
   publish-web-arm64:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/docker'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -75,9 +81,13 @@ jobs:
           tags: |
             ghcr.io/louis99941/market-terminal:web-arm64
             ghcr.io/louis99941/market-terminal:docker-web
+            ghcr.io/louis99941/market-terminal:web-arm64-sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
 
   publish-ai-arm64:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/docker'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -111,7 +121,12 @@ jobs:
           file: ./${{ matrix.dockerfile }}
           platforms: linux/arm64
           push: true
-          tags: ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}
+          tags: |
+            ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}
+            ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}-sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
             KRONOS_COMMIT=67b630e67f6a18c9e9be918d9b4337c960db1e9a
           cache-from: type=gha,scope=${{ matrix.component }}-arm64
