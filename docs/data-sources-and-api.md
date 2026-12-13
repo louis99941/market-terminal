@@ -21,6 +21,8 @@
 | OpenRouter 用量 | OpenRouter 全球週 Token 排名 API | `5 分鐘` | 週流量、4 週趨勢與龍頭模型 |
 | 自選股新聞 | Yahoo Finance `/v1/finance/search` + Google News RSS | `12 分鐘` | 依市場語系抓取、跨來源去重；若更新無資料且仍有 2 小時內快取，可回退舊資料並標記 `stale` |
 | 新聞標題 / 摘要翻譯 | Google Translate 公開端點（免 API Key） | 成功結果 `12 小時` | 最多 2,000 筆記憶體快取；翻譯失敗時保留原文，不快取失敗結果 |
+| 自選股官方財報 | 美股 SEC EDGAR、台股 MOPS、日股 TDnet + Yahoo `quoteSummary` | 處理序記憶體快取（`MAX_SUMMARY_CACHE_ENTRIES = 256`） | 依財報期別快取；申報原文失敗時降級為僅財報數字，或回傳舊快取並標記 `stale` |
+| BYOK LLM 摘要與紀律審查 | 使用者自備 OpenAI / OpenRouter / 自訂 OpenAI 相容端點 | 財報摘要 `256` 筆 / 守門人 `128` 筆記憶體快取 | 僅允許 `https://` 或 `localhost` / `127.0.0.1` / `::1`；重啟即清空，絕不寫入磁碟或快取鍵 |
 
 ---
 
@@ -51,7 +53,7 @@
 | 方法 | 路徑 | 參數 / Body | 說明 |
 | :---: | :--- | :--- | :--- |
 | `GET` | `/api/portfolio` | — | 讀取 `portfolio_ledger.json`（檔案不存在時回傳預設空帳本） |
-| `POST` | `/api/portfolio` | JSON Ledger Body | 驗證並寫入 `portfolio_ledger.json`（含擴充每日快照欄位 `totalStockTwd`、`totalCashTwd`、`totalCostBasisTwd`、`unrealizedPlTwd`、`fxRates`、`note`） |
+| `POST` | `/api/portfolio` | JSON Ledger Body | 驗證並寫入 `portfolio_ledger.json`（含 `investmentGoal`、持股 `thesis`/`invalidationCondition`/`longTermTargetPrice`、頂層 `transactions[]` 與擴充每日快照欄位） |
 | `GET` | `/api/portfolio/resolve` | `symbol`、`market` (`AUTO` \| `TW` \| `TWO` \| `US` \| `JP`) | 自動解析標的市場別與最新參考價 |
 | `POST` | `/api/portfolio/quotes` | JSON 持股／幣別清單 | 批次抓取記帳標的報價與 `USD/TWD`、`JPY/TWD` 匯率 |
 | `GET` | `/api/watchlist` | — | 讀取 `watchlist.json`（範例見 `examples/watchlist.example.json`） |
@@ -115,3 +117,19 @@
 - Body 過大、JSON 無效、缺少 `id` / `text` 或文字超長時回傳 HTTP `400`。
 
 新聞與翻譯快取都在記憶體中，重新啟動伺服器即清空，不會新增私人 JSON 持久化檔。
+
+---
+
+### 2.6 自選股財報、BYOK LLM 與紀律守門人
+
+詳情請參閱 [自選股財報與估值模型](watchlist-financials.md) 及 [多市場獨立記帳與再平衡](portfolio-management.md)。
+
+| 方法 | 路徑 | Body 上限 / 參數 | 說明 |
+| :---: | :--- | :--- | :--- |
+| `POST` | `/api/watchlist/financials/summary` | `32 KB`；`{ symbol, baseUrl, model, apiKey, lang?, forceRefresh? }` | 抓取四市場官方申報原文與基本面，計算 Reverse DCF 與 5 年預期模型，並回傳四段式 LLM 質化摘要；失敗時自動降級為純數字或舊快取 |
+| `POST` | `/api/watchlist/financials/test-connection` | `16 KB`；`{ baseUrl, model, apiKey }` | 驗證 BYOK OpenAI 相容端點連通性並量測回應延遲（`latencyMs`） |
+| `POST` | `/api/watchlist/financials/models` | `16 KB`；`{ baseUrl, apiKey }` | 向供應商 `/models` 端點拉取可用模型 ID 清單供前端下拉選單選取 |
+| `POST` | `/api/portfolio/gatekeeper/review` | `64 KB`；`{ scope: "instrument"\|"all", market?, symbol?, focusTxId?, lang?, forceRefresh?, baseUrl, model, apiKey, demoLedger? }` | 執行單一標的、單筆聚焦或全標的彙總紀律審查，回傳嚴格兩段式報告（`disciplineAndFlaws`、`financialsVsThesisGap`）；`scope="all"` 不支援 `focusTxId` |
+| `POST` | `/api/portfolio/gatekeeper/review/stream` | 同 `/review` | 以 `text/event-stream` SSE 即時推播 `progress`、`heartbeat`（每 2 秒）與最終 `result` 事件 |
+
+所有 BYOK `apiKey` 僅透過出站 `Authorization: Bearer` 標頭單次轉發，不落盤、不記錄於日誌或快取鍵，且自所有錯誤字串自動脫敏移除。

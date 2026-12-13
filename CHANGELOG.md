@@ -4,6 +4,20 @@
 
 ---
 
+## [2026-12-13]
+
+### Added
+- **自選股財報抽屜、Reverse DCF 與 5 年預期模型**：新增 `watchlist_financials.py` 與 `site/public/watchlist-financials.js`，於自選股標題列新增 `財報` 入口（`#btnWatchlistFinancials` / `.wf-drawer`）。後端串接美股 SEC EDGAR、台股 MOPS、日股 TDnet 官方申報原文與 Yahoo `quoteSummary` 基本面，提供 10 年期 FCFE **Reverse DCF** 隱含成長反推、**5 年市場定價與情境模型（`v3`）**（支援 `compounder` / `turnaround` / `financial` / `cyclical` 四種體制與虧損／微利／Non-GAAP 陷阱自動切換 `EV/Sales` 備援、10% IRR 門檻、已透支年數與互動式成長率／終值倍數／稀釋率滑桿），以及四段式 BYOK LLM 質化摘要，原文或 LLM 異常時自動降級為純數字指標或舊快取。
+- **獨立左側欄 BYOK LLM 設定面板**：新增 `#btnSidebarLlm`（`llm` 分頁），集中管理 OpenAI、OpenRouter 與自訂 OpenAI 相容端點（僅限 `https://` 或 `localhost`/`127.0.0.1`/`::1`），支援連線測試（`POST /api/watchlist/financials/test-connection`）與動態讀取模型清單（`POST /api/watchlist/financials/models`）；API 金鑰僅存於瀏覽器 `localStorage`，不落盤、不入日誌與快取鍵並自錯誤訊息脫敏。
+- **獨立記帳 4 分頁架構、交易明細與安全沖正**：將記帳工作區擴充為 **`總覽 Overview`**、**`交易明細 Transactions`**、**`快照與年度 Snapshots · 時光機`** 與 **`紀律守門人 Gatekeeper`**；新增頂層 `transactions[]` 交易帳本（支援買賣登錄、市場最小交易單位校驗、7 種操作原因分類、自動重算持股均價與 `TWD / USD / JPY` 現金餘額、原位編輯／刪除、篩選排序及會計級安全沖正 `isReversal` / `reversalOf`），並於組合層級與持股層級新增 `investmentGoal`、`longTermTargetPrice`、`thesis` 與 `invalidationCondition`。
+- **串流式 LLM 投資紀律守門人（Discipline Gatekeeper）**：新增 `discipline_gatekeeper.py` 與 `POST /api/portfolio/gatekeeper/review`（同步）／`review/stream`（SSE `progress` / `heartbeat` / `result`），支援 **單一標的**（`instrument`）、**單筆交易聚焦**（`focusTxId`）與 **全標的彙總**（`all`，涵蓋最多 25 檔有效持股與去重自選股並排除已清倉標的）三種審查範圍；將最多 30 筆交易對齊日 K、技術位階（MA20/MA60/52 週）、費波那契開倉價、總經情緒、融資餘額、QuantGlass 預測（離線時嚴格省略、絕不以 MC 替代）與快取財報彙整為雙區塊客觀報告（`disciplineAndFlaws`、`financialsVsThesisGap`），僅存於處理序記憶體快取。
+- **白色主題、字體大小切換與後端模組健康面板**：於「風格與 K 棒」新增第 5 套 **白色主題（`white` / Google Drive 風格）**（含冷啟動與圖表配色同步）及 **`標準 / 加大` 字體切換（`data-fontsize`）**；新增左側欄 **`後端狀態`** 分頁（`#sbModList`）即時顯示 8 項後端與引擎模組狀態。
+
+### Changed
+- **左下角功能列彈窗互斥與 K 線報價同步**：將 `#langPopover`、`#crosshairSyncPopover` 與 `#sidebarDrawer` 改為互斥開啟避免重疊遮擋；投資組合 `Overview` 同步主圖 K 線快取報價時改用實際報價時間作為 `asOf`。
+
+---
+
 ## [2026-12-09]
 
 ### Added

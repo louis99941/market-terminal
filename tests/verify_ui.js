@@ -12,7 +12,7 @@ if (!css.includes('.wn-drawer') || !css.includes('clamp(460px, 38vw, 580px)')) {
   process.exit(1);
 }
 
-const wnCss = css.slice(css.indexOf('.wn-drawer'));
+const wnCss = css.slice(css.indexOf('.wn-drawer {'));
 const regex = /var\(--(?:up|down)\b/;
 if (regex.test(wnCss)) {
   console.error('CSS uses --up/--down in .wn-* rules');

@@ -45,10 +45,10 @@
   <img src="docs/assets/whats-new-banner.png" alt="market-terminal Latest Release Highlights" width="100%" />
 </p>
 
-- **Instant 4-Language UI**: Built-in zero-dependency `繁體中文 / English / 日本語 / 简体中文` switcher in the left rail.
-- **Watchlist Major News Drawer**: Multi-source aggregation, deduplication, major event tagging, and keyless translation ([Guide](docs/watchlist-news.md)).
-- **Floating Sidebar & Crosshair Sync**: Non-intrusive 222px floating drawer with independent vertical/horizontal crosshair sync between Daily and Weekly/Monthly charts ([Details](docs/i18n-and-interface.md)).
-- **Portfolio Time-Machine & Annual Heatmap**: `A → B` dual-period snapshot comparison and 12-month cross-year performance matrix (recorded in Demo Mode).
+- **Watchlist Financials × Reverse DCF × 5Y Expectation Model**: Left-sidebar **Financials** drawer integrating SEC EDGAR (US), MOPS (TW/TWO), and TDnet (JP) filings, 10Y Reverse DCF, a 4-regime 5-Year Expectation Model (`v3`, with `EV/Sales` fallback and interactive sliders), plus a standalone BYOK **LLM Settings** sidebar tab ([Guide](docs/watchlist-financials.md)).
+- **4-Tab Portfolio × Transactions Ledger × LLM Discipline Gatekeeper**: Expanded into **Overview**, **Transactions** (auto-syncing average cost & `TWD/USD/JPY` cash, with safe accounting reversal), **Snapshots Time-Machine**, and **Discipline Gatekeeper** (SSE streaming single-ticker, focus-trade, and all-holdings reviews) ([Docs](docs/portfolio-management.md)).
+- **Pure White Theme × Large Font × 8-Module Backend Health**: Added a 5th **Pure White** (`white`) theme, `Standard / Large` font scaling, mutually exclusive sidebar popovers, and a live Backend Status panel tracking 8 modules ([UI Guide](docs/i18n-and-interface.md)).
+- **4-Language UI, Watchlist Major News & Crosshair Sync**: Instant `繁體中文 / English / 日本語 / 简体中文` switching, deduplicated & keyless-translated Major News ([Guide](docs/watchlist-news.md)), and synchronized Daily/Weekly-Monthly crosshairs.
 
 ---
 
@@ -105,10 +105,11 @@ python server.py --port 4173 --no-models
 
 ## Core Highlights
 
-1. **Dual-Pane K-Line Terminal & Quantitative Indicators**: Synchronized Daily and Weekly/Monthly charts with **vertical/horizontal crosshair sync** and drawing tools; includes `MA`, `VMA`, `BB`, `VWAP`, `MACD`, `RSI`, plus `LIQ` (Liquidity Sweep), `SR/VP` (Volume Profile + Dynamic S/R), `SMV` (Smart Money Volume), `PE` (±SD valuation bands), and TW/US `Margin` balance 3-layer calculus sub-charts across 4 terminal themes.
+1. **Dual-Pane K-Line Terminal & Quantitative Indicators**: Synchronized Daily and Weekly/Monthly charts with **vertical/horizontal crosshair sync** and drawing tools; includes `MA`, `VMA`, `BB`, `VWAP`, `MACD`, `RSI`, plus `LIQ` (Liquidity Sweep), `SR/VP` (Volume Profile + Dynamic S/R), `SMV` (Smart Money Volume), `PE` (±SD valuation bands), `PB` (±SD valuation bands), and TW/US `Margin` balance 3-layer calculus sub-charts across **5 terminal themes (including Pure White)** and Standard/Large font scaling.
 2. **AI Forecast × Fibonacci Entry Engine**: Streams 4 QuantGlass models or browser-side GBM Monte Carlo cones alongside automated Fibonacci entry levels directly onto K-line charts ([Forecast Docs](docs/forecast-engine.md)).
-3. **Multi-Market Ledger & Time-Machine**: Unified TWD valuation across `TW`, `TWO`, `US`, and `JP` (100-share lot aware) with whole-share rebalance alerts, `A → B` snapshot replay, and an annual monthly heatmap ([Portfolio Docs](docs/portfolio-management.md)).
-4. **Global Macro, Watchlist News & 4-Language UI**: Tracks CNN Fear & Greed, Fed Hawk/Dove, US 10Y-2Y spread, USD/TWD, and OpenRouter AI usage (10-minute auto-refresh), paired with the Watchlist Major News drawer and instant 4-language switching.
+3. **Watchlist Financials, Reverse DCF & 5Y Expectation Model**: Fetches 4-market filings (SEC EDGAR / MOPS / TDnet) and Yahoo `quoteSummary` in the left **Financials** drawer, pairing Reverse DCF and interactive 5-year regime sliders with BYOK LLM qualitative summaries ([Financials Docs](docs/watchlist-financials.md)).
+4. **4-Tab Multi-Market Ledger, Transactions & Discipline Gatekeeper**: Unified TWD accounting across `TW`, `TWO`, `US`, and `JP` (100-share lot aware) with per-trade ledger & safe reversal, whole-share rebalance alerts, `A → B` snapshot replay, annual heatmap, and SSE-streaming **LLM Discipline Gatekeeper** ([Portfolio Docs](docs/portfolio-management.md)).
+5. **Global Macro, Watchlist News, Backend Health & 4-Language UI**: Tracks CNN Fear & Greed, Fed Hawk/Dove, US 10Y-2Y spread, USD/TWD, and OpenRouter AI usage (10-minute auto-refresh), paired with Watchlist Major News, 8-module Backend Status, and instant 4-language switching.
 
 ---
 
@@ -128,18 +129,18 @@ python server.py --port 4173 --no-models
 
 ```mermaid
 flowchart LR
-    A["1. Macro & Cross-Asset Scan<br/>Sentiment, Rates, FX, AI"] --> B["2. Dual K-Lines & Indicators<br/>MA / SR-VP / PE / Margin"]
+    A["1. Macro & Cross-Asset Scan<br/>Sentiment, Rates, FX, AI"] --> B["2. Dual K-Lines & Indicators<br/>MA / SR-VP / PE / PB / Margin"]
     B --> C["3. Fib Entry & Forecast Cone<br/>Entry Levels + AI / MC"]
-    C --> D["4. Watchlist Major News<br/>Event Filter & Translation"]
-    D --> E["5. Multi-Market Rebalance<br/>Lot-Aware + Time-Machine"]
+    C --> D["4. Watchlist News & Financials<br/>Filings / Reverse DCF / 5Y Model"]
+    D --> E["5. 4-Tab Portfolio & Gatekeeper<br/>Transactions / Rebalance / Audit"]
 ```
 
 1. **Load Ticker**: Enter any ticker (e.g., `2330`, `NVDA`, `7203.T`) and press `GO`, or click from your watchlist.
-2. **Customize UI**: Use the left rail icons for language (`繁中/EN/日本語/简中`), theme/K-bar styling, and crosshair sync.
+2. **Customize UI & BYOK LLM**: Use the left rail icons for language (`繁中/EN/日本語/简中`), 5 themes (including Pure White), Standard/Large font size, crosshair sync, and standalone BYOK LLM settings.
 3. **Toggle Indicators & Drawings**: Enable technical/Pine-style overlays above each chart and annotate with trendlines, zones, or the ruler.
 4. **Run Forecasts**: Select a horizon (`10D–90D`), click Run (or `MC` offline), and overlay the probability cone onto the K-lines.
-5. **Manage Portfolio**: Switch to Portfolio to track `TW/TWO/US/JP` holdings, rebalance quantities, and replay historical snapshots.
-6. **Monitor News**: Open **Major News** in the Watchlist drawer to filter breaking events and toggle translation.
+5. **Inspect News & Financials**: Open **Major News** for deduplicated headlines or **Financials** in the Watchlist drawer for Reverse DCF, 5Y scenarios, and LLM summaries.
+6. **Manage Portfolio & Run Gatekeeper**: Switch to Portfolio to log `transactions[]` (with safe reversal), track `TW/TWO/US/JP` rebalancing, replay snapshots, and run **Discipline Gatekeeper** audits.
 
 ---
 
@@ -149,7 +150,7 @@ Full documentation is hosted on **[Read the Docs](https://market-terminal.readth
 
 - [English Overview (Read the Docs)](https://market-terminal.readthedocs.io/zh-tw/latest/en/) · [Source](docs/en/index.md)
 - [Video Walkthroughs (EN)](docs/en/video-walkthroughs.md) · [繁體中文首頁](README.md) · [日本語](README.ja.md)
-- Technical Guides (zh-Hant, auto-translatable on Read the Docs): [UI & i18n](docs/i18n-and-interface.md) · [Forecast Engine](docs/forecast-engine.md) · [Portfolio Management](docs/portfolio-management.md) · [Watchlist News](docs/watchlist-news.md) · [Charting & Indicators](docs/charting-and-indicators.md) · [Data Sources & API](docs/data-sources-and-api.md) · [Architecture](docs/architecture.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md)
+- Technical Guides (zh-Hant, auto-translatable on Read the Docs): [UI & i18n](docs/i18n-and-interface.md) · [Forecast Engine](docs/forecast-engine.md) · [Portfolio Management](docs/portfolio-management.md) · [Watchlist News](docs/watchlist-news.md) · [Watchlist Financials & Valuation](docs/watchlist-financials.md) · [Charting & Indicators](docs/charting-and-indicators.md) · [Data Sources & API](docs/data-sources-and-api.md) · [Architecture](docs/architecture.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md)
 
 ---
 

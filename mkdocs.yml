@@ -86,6 +86,7 @@ nav:
       - 預測引擎與開倉模型: forecast-engine.md
       - 多市場獨立記帳與再平衡: portfolio-management.md
       - 自選股重大新聞: watchlist-news.md
+      - 自選股財報與估值模型: watchlist-financials.md
       - 圖表系統與技術指標: charting-and-indicators.md
       - 多語系與介面客製化: i18n-and-interface.md
   - 操作影片導覽: video-walkthroughs.md

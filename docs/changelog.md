@@ -6,6 +6,20 @@
 
 ---
 
+## [2026-12-13]
+
+### Added（新增）
+- **自選股財報抽屜、Reverse DCF 與 5 年預期模型**：新增 `watchlist_financials.py` 與 `site/public/watchlist-financials.js`，於左側自選股標題列加入 `財報` 按鈕（`#btnWatchlistFinancials` / `.wf-drawer`）。整合美股 SEC EDGAR、台股 MOPS、日股 TDnet 官方申報原文與 Yahoo `quoteSummary` 基本面，提供 10 年期 FCFE **Reverse DCF** 隱含成長反推、**5 年市場定價與情境模型（`v3`）**（4 種體制與 `EV/Sales` 備援、10% IRR 門檻、已透支年數與互動滑桿），以及四段式 BYOK LLM 質化摘要；申報或 LLM 失敗時自動降級為純數字或舊快取。
+- **獨立左側欄 BYOK LLM 設定**：新增 `#btnSidebarLlm`（`llm` 抽屜頁籤），支援 OpenAI、OpenRouter 與合規自訂端點（`https://` 或本機迴圈位址），提供連線測試與模型清單讀取，API 金鑰僅保存於瀏覽器 `localStorage`。
+- **獨立記帳 4 分頁、交易明細與安全沖正**：記帳工作區擴充為 **`總覽`**、**`交易明細`**、**`快照與年度`** 與 **`紀律守門人`** 四分頁；新增頂層 `transactions[]` 交易帳本、自動均價與多幣別現金同步、原位編輯／刪除、會計沖正（`isReversal` / `reversalOf`），以及 `investmentGoal`、`longTermTargetPrice`、`thesis`、`invalidationCondition` 欄位。
+- **串流式 LLM 投資紀律守門人（Discipline Gatekeeper）**：新增 `discipline_gatekeeper.py` 與 `/api/portfolio/gatekeeper/review`（及 SSE `/review/stream`），支援單標的、`focusTxId` 聚焦與全標的彙總（最多 25 檔有效持股與自選股）審查，輸出雙區塊客觀報告（`disciplineAndFlaws`、`financialsVsThesisGap`），僅存於處理序記憶體快取。
+- **第 5 套白色主題、加大字體與後端模組清單**：新增純白主題（`white`）、`標準 / 加大` 字體大小切換（`data-fontsize`），以及左側欄 `後端狀態` 分頁（`#sbModList`，顯示 8 項模組狀態）。
+
+### Changed（調整）
+- **左側欄左下彈窗互斥與 K 線同步時間修正**：`#langPopover`、`#crosshairSyncPopover` 與 `#sidebarDrawer` 改為互斥開啟；記帳總覽同步 K 線報價時使用實際報價時間作為 `asOf`。
+
+---
+
 ## [2026-12-09]
 
 ### Added（新增）

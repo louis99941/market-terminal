@@ -16,14 +16,17 @@ flowchart TB
         APP["app.js (狀態 / 總經 / 十字線連動 / SSE)"]
         CHARTS["charts.js (Lightweight Charts + Pine 疊加層)"]
         DATA["data.js (指標計算 + 本地 GBM MC)"]
-        PF["portfolio-engine.js + portfolio-ui.js"]
+        PF["portfolio-engine.js + portfolio-ui.js (4分頁 / 交易 / 守門人)"]
         NEWSUI["watchlist-news.js (新聞抽屜 / 篩選 / 翻譯)"]
+        FINUI["watchlist-financials.js (財報抽屜 / 5Y模型 / BYOK)"]
     end
 
     subgraph Core["零依賴核心伺服器 (server.py :4173)"]
         HTTP["DualStackServer (ThreadingHTTPServer)"]
-        PROXY["Yahoo / Google News / FinMind / FINRA / 財政部 / CNN / ocmacro 代理"]
+        PROXY["Yahoo / Google News / SEC / MOPS / TDnet / FinMind / FINRA / 財政部 / CNN 代理"]
         NEWS["watchlist_news.py (新聞彙整 / 去重 / 記憶體快取)"]
+        FIN["watchlist_financials.py (財報 / Reverse DCF / 5Y模型)"]
+        GK["discipline_gatekeeper.py (交易對齊 / 紀律審查)"]
         FIB["compute_fib_entry_local()"]
         PERSIST["JSON 持久化 (watchlist / portfolio_ledger / saved_state)"]
     end
@@ -38,7 +41,11 @@ flowchart TB
     Browser <-->|"REST + SSE"| HTTP
     HTTP --> PROXY
     HTTP --> NEWS
+    HTTP --> FIN
+    HTTP --> GK
     NEWS --> PROXY
+    FIN --> PROXY
+    GK --> FIN
     HTTP --> FIB
     HTTP --> PERSIST
     HTTP <-->|"可選代理 (:8000)"| GW
@@ -55,6 +62,8 @@ flowchart TB
 market-terminal/
 ├── server.py                         # 零依賴主伺服器（靜態檔案 + API 代理 + 子程序管理）
 ├── watchlist_news.py                 # 自選股新聞彙整、去重、事件分類、翻譯與記憶體快取
+├── watchlist_financials.py           # 四市場財報爬取、Reverse DCF / 5 年預期模型與 LLM 摘要
+├── discipline_gatekeeper.py          # 投資紀律守門人（交易-K線對齊、多來源上下文與 SSE 審查）
 ├── robots.txt / sitemap.xml          # 搜尋引擎索引與四語系 hreflang Sitemap
 ├── start.bat / start.sh              # Mode A：純終端一鍵啟動腳本
 ├── start_models.bat / start_models.sh # Mode B：終端 + 4 模型 AI 引擎一鍵啟動腳本
@@ -73,12 +82,19 @@ market-terminal/
 │   ├── portfolio-engine.js
 │   ├── portfolio-ui.js
 │   ├── watchlist-news.js             # 自選股重大新聞抽屜與純邏輯 helpers
+│   ├── watchlist-financials.js       # 自選股財報抽屜、5Y 模型與 BYOK LLM 設定控制器
 │   └── vendor/lightweight-charts.standalone.production.js
 ├── tests/
 │   ├── test_i18n_server.py           # server.py /locales /robots /sitemap 安全性測試
 │   ├── test_i18n_ui.mjs              # QuantI18n 語系正規化與字典覆蓋率測試
-│   ├── test_watchlist_news.py        # 單元測試（新聞去重、降級、翻譯與快取）
-│   ├── test_watchlist_news_ui.mjs    # Node 純邏輯測試
+│   ├── test_pb_valuation.py          # PB 估值與基本面端點單元測試
+│   ├── test_watchlist_news.py        # 新聞去重、降級、翻譯與快取單元測試
+│   ├── test_watchlist_news_ui.mjs    # 新聞抽屜 Node 純邏輯測試
+│   ├── test_watchlist_financials.py  # 財報抓取、Reverse DCF、5Y 模型與安全測試
+│   ├── test_watchlist_financials_ui.mjs # 財報抽屜與 5Y 模型前綴純邏輯測試
+│   ├── test_portfolio_transactions.py / _ui.mjs # 交易明細帳務與安全沖正測試
+│   ├── test_portfolio_goals_thesis.py / _ui.mjs # 組合目標與持股論點驗證測試
+│   ├── test_discipline_gatekeeper.py / _ui.mjs  # 紀律守門人契約、SSE 與全標的測試
 │   └── verify_ui.js                  # HTML / JS / CSS 接線驗證
 ├── forecast_engine/                  # 可選 QuantGlass 4 模型引擎
 │   ├── gateway/                      # FastAPI Gateway (:8000)
@@ -140,4 +156,12 @@ market-terminal/
 | `portfolio_ledger.json` | 編輯持股、現金或刷新報價快照時 | 多市場持股、現金、報價快取、設定與每日淨值歷史 |
 | `saved_state.json` | 點擊「儲存狀態」或按 `Ctrl+S` 時 | 主題、K 棒設定、指標開關、參數與手動畫線 |
 
-自選股新聞與翻譯結果不寫入上述檔案。`watchlist_news.py` 僅以 thread-safe 記憶體快取保存每檔新聞（12 分鐘新鮮、最多 2 小時舊資料保留）與成功翻譯（12 小時、最多 2,000 筆），伺服器重新啟動後即清空。
+自選股新聞、翻譯、財報 LLM 摘要與紀律守門人報告皆**不寫入上述磁碟檔案**。`watchlist_news.py` 僅以 thread-safe 記憶體快取保存每檔新聞（12 分鐘新鮮、最多 2 小時舊資料保留）與成功翻譯（12 小時、最多 2,000 筆）；`watchlist_financials.py`（上限 `256` 筆）與 `discipline_gatekeeper.py`（上限 `128` 筆）同樣僅使用處理序記憶體快取，伺服器重啟即清空。
+
+---
+
+## 6. BYOK LLM 金鑰安全邊界
+
+- **瀏覽器端保存**：API 金鑰與自訂供應商設定僅存於瀏覽器 `localStorage`（`wf_llm_settings_v1`），與後端持久化 JSON 完全隔離。
+- **出站端點白名單**：自訂 `baseUrl` 嚴格限制為 `https://` 或本機迴圈位址（`localhost`、`127.0.0.1`、`::1`），拒絕明文遠端 HTTP 與非本機內網位址（SSRF 防護）。
+- **單次轉發與脫敏**：後端僅於單次請求記憶體中持有金鑰並轉發 `Authorization: Bearer` 標頭，絕不寫入磁碟、不列印至日誌、不納入任何快取鍵（Cache Key），並於所有錯誤訊息回傳前主動清除金鑰字串。

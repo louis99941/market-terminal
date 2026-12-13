@@ -117,6 +117,8 @@
     theme: localStorage.getItem('qt_theme') || 'bloomberg',
     kdir: localStorage.getItem('qt_kdir') || 'intl',
     kfill: localStorage.getItem('qt_kfill') || 'solid',
+    fontScale: localStorage.getItem('qt_fontsize') || 'standard',
+    crossAssetCollapsed: localStorage.getItem('qt_cross_asset_collapsed') === '1',
     crosshairSync: {
       vertical: localStorage.getItem('qt_sync_crosshair_v') !== '0',
       horizontal: localStorage.getItem('qt_sync_crosshair_h') !== '0'
@@ -127,6 +129,9 @@
       expanded: false,
       tab: 'watchlist'
     },
+    sbHealth: null,
+    sbOpenModule: null,
+    forecastStreamStats: null,
     watchlist: [],
     descSample: 120,
     mcHorizon: 30,
@@ -158,6 +163,7 @@
       macroOk: null,
       macroFetchedAtMs: 0,
       assetFetchedAtMs: 0,
+      lastUpdatedAtMs: 0,
       qgCheckedOnce: false,
       fundamentalsMeta: null,
       fibMeta: null
@@ -256,6 +262,7 @@
   const PRICE_AUTO_REFRESH_MS = 10 * 60 * 1000;
   let priceAutoRefreshTimer = null;
   let priceAutoRefreshInFlight = false;
+  let topbarClockTimer = null;
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -326,6 +333,13 @@
       showHorz
     });
   }
+
+  // Apply restored theme/font BEFORE constructing charts: LightweightCharts
+  // captures layout colours at createChart time, so constructing under the
+  // hardcoded bloomberg <html> attributes left both candlestick charts black
+  // on cold load with a saved white theme (until a manual theme switch
+  // fired applyTheme). applyThemeAttrs is idempotent and also re-run later.
+  applyThemeAttrs();
 
   const dailyChart = new TVCandlestickChart(
     document.getElementById('dailyChartContainer'),
@@ -655,6 +669,48 @@
     return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   }
 
+  function formatLocalDateTime(tsMs) {
+    const d = Number.isFinite(tsMs) ? new Date(tsMs) : new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  function formatHMSFromMs(tsMs) {
+    const d = Number.isFinite(tsMs) ? new Date(tsMs) : new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  function renderTopbarNowClock() {
+    const nowEl = document.getElementById('topbarNowTime');
+    const wrapEl = document.getElementById('topbarNowWrap');
+    const nowMs = Date.now();
+    if (nowEl) nowEl.textContent = formatHMSFromMs(nowMs);
+    if (wrapEl) {
+      const baseTitle = t('topbar.nowTimeTitle', null, '目前本地時間');
+      wrapEl.title = `${baseTitle} · ${formatLocalDateTime(nowMs)}`;
+    }
+  }
+
+  function renderTopbarLastUpdated() {
+    const el = document.getElementById('topbarLastUpdated');
+    const wrapEl = document.getElementById('topbarUpdatedWrap');
+    const tsMs = state.healthMeta.lastUpdatedAtMs || 0;
+    if (el) el.textContent = tsMs > 0 ? formatHMSFromMs(tsMs) : '--:--:--';
+    if (wrapEl) {
+      const baseTitle = t('topbar.lastUpdatedTitle', null, '資料最後更新時間');
+      wrapEl.title = tsMs > 0 ? `${baseTitle} · ${formatLocalDateTime(tsMs)}` : baseTitle;
+    }
+  }
+
+  function markTopbarLastUpdated(tsMs) {
+    const nextMs = Number.isFinite(tsMs) && tsMs > 0 ? tsMs : Date.now();
+    if (nextMs >= (state.healthMeta.lastUpdatedAtMs || 0)) {
+      state.healthMeta.lastUpdatedAtMs = nextMs;
+    }
+    renderTopbarLastUpdated();
+  }
+
   function syncCrosshairButtonsFromState() {
     const vBtn = document.getElementById('btnSyncCrosshairV');
     const hBtn = document.getElementById('btnSyncCrosshairH');
@@ -675,9 +731,15 @@
     root.setAttribute('data-theme', state.theme);
     root.setAttribute('data-kdir', state.kdir);
     root.setAttribute('data-kfill', state.kfill);
+    root.setAttribute('data-fontsize', state.fontScale === 'large' ? 'large' : 'standard');
 
     document.querySelectorAll('#themeSwitcher .t-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.themeVal === state.theme);
+    });
+    document.querySelectorAll('#fontSizeSwitcher .t-btn').forEach((btn) => {
+      const on = btn.dataset.fontsizeVal === (state.fontScale === 'large' ? 'large' : 'standard');
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     document.querySelectorAll('#kdirSwitcher .t-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.kdirVal === state.kdir);
@@ -1556,6 +1618,9 @@
       if (window.WatchlistNews && typeof window.WatchlistNews.onActiveSymbolChanged === 'function') {
         window.WatchlistNews.onActiveSymbolChanged(state.symbol);
       }
+      if (window.WatchlistFinancials && typeof window.WatchlistFinancials.onActiveSymbolChanged === 'function') {
+        window.WatchlistFinancials.onActiveSymbolChanged(state.symbol);
+      }
     };
 
     const res = await fetchLiveChartAsset(norm);
@@ -1565,6 +1630,7 @@
       state.offlineMode = false;
       state.hasLoadedOnce = true;
       state.healthMeta.assetFetchedAtMs = Date.now();
+      markTopbarLastUpdated(state.healthMeta.assetFetchedAtMs);
       state.healthMeta.fundamentalsMeta = null;
       state.healthMeta.fibMeta = null;
       const changed = prevSymbol !== res.symbol;
@@ -1635,6 +1701,7 @@
       state.macroData = macroRes.data;
       state.healthMeta.macroOk = true;
       state.healthMeta.macroFetchedAtMs = Date.now();
+      markTopbarLastUpdated(state.healthMeta.macroFetchedAtMs);
       renderMacroWidgets();
     } else {
       state.healthMeta.macroOk = false;
@@ -1652,6 +1719,7 @@
       state.offlineMode = false;
       state.healthMeta.quotesOk = true;
       state.healthMeta.quotesFetchedAtMs = Date.now();
+      markTopbarLastUpdated(state.healthMeta.quotesFetchedAtMs);
       quoteRes.quotes.forEach((q) => {
         applyLiveQuotePatch(q.symbol, q);
       });
@@ -2559,6 +2627,9 @@
     }
     state.forecast.isStreaming = false;
     state.forecast.progressText = '';
+    if (typeof markForecastStreamDisconnected === 'function') {
+      markForecastStreamDisconnected();
+    }
   }
 
   function updateForecastHeaderUI() {
@@ -2936,6 +3007,127 @@
     }
   }
 
+  function newStreamStatsBucket() {
+    return { count: 0, lastAt: null, lastType: '', lastSnippet: '', errors: 0, connected: false };
+  }
+
+  function ensureForecastStreamStats(targetId) {
+    if (!state.forecastStreamStats || typeof state.forecastStreamStats !== 'object' || typeof state.forecastStreamStats.gateway !== 'object') {
+      state.forecastStreamStats = {
+        gateway: newStreamStatsBucket(),
+        trainable: newStreamStatsBucket(),
+        kronos: newStreamStatsBucket(),
+        autogluon: newStreamStatsBucket(),
+      };
+    }
+    const key = targetId && Object.prototype.hasOwnProperty.call(state.forecastStreamStats, targetId) ? targetId : 'gateway';
+    return state.forecastStreamStats[key];
+  }
+
+  function workerIdForModel(modelId) {
+    const m = String(modelId || '').toLowerCase();
+    if (!m) return null;
+    if (m.includes('kronos')) return 'kronos';
+    if (m.includes('autogluon')) return 'autogluon';
+    if (m.includes('darts') || m.includes('neuralforecast') || m.includes('xlstm') || m.includes('trainable')) return 'trainable';
+    return null;
+  }
+
+  function resolveStreamWorkerId(evType, evData, fallbackModelIds) {
+    const data = evData && typeof evData === 'object' ? evData : {};
+    const fromEvent = workerIdForModel(data.model_id || data.current_model || '');
+    if (fromEvent) return fromEvent;
+    if (Array.isArray(fallbackModelIds) && fallbackModelIds.length === 1) {
+      return workerIdForModel(fallbackModelIds[0]);
+    }
+    return null;
+  }
+
+  function forecastStreamSnippet(evType, evData) {
+    const parts = [];
+    const type = typeof evType === 'string' ? evType : '';
+    if (type) parts.push(type);
+    const data = evData && typeof evData === 'object' ? evData : {};
+    const modelId = data.model_id || data.current_model || '';
+    if (modelId) parts.push(String(modelId));
+    const err = data.model_error && typeof data.model_error === 'object' ? data.model_error.error : (data.error || data.message || '');
+    if (err) parts.push(String(err));
+    return parts.join(' · ').slice(0, 80);
+  }
+
+  function renderBackendPanelIfOpen() {
+    if (state.sidebar && state.sidebar.expanded && state.sidebar.tab === 'backend' && typeof renderBackendPanel === 'function') {
+      renderBackendPanel();
+    }
+  }
+
+  function markForecastStreamConnected(modelIds) {
+    ensureForecastStreamStats('gateway').connected = true;
+    (Array.isArray(modelIds) ? modelIds : []).forEach((mid) => {
+      const wid = workerIdForModel(mid);
+      if (wid) ensureForecastStreamStats(wid).connected = true;
+    });
+    renderBackendPanelIfOpen();
+  }
+
+  function markForecastStreamDisconnected(modelIds) {
+    const statsRoot = state.forecastStreamStats;
+    if (!statsRoot || typeof statsRoot !== 'object') return;
+    const anyActive = Boolean(activeMainStream) || activeSingleStreams.size > 0;
+    if (!anyActive || !Array.isArray(modelIds) || !modelIds.length) {
+      ['gateway', 'trainable', 'kronos', 'autogluon'].forEach((id) => {
+        ensureForecastStreamStats(id).connected = false;
+      });
+    } else {
+      const stillActiveWorkers = new Set();
+      activeSingleStreams.forEach((_h, mid) => {
+        const wid = workerIdForModel(mid);
+        if (wid) stillActiveWorkers.add(wid);
+      });
+      modelIds.forEach((mid) => {
+        const wid = workerIdForModel(mid);
+        if (wid && !stillActiveWorkers.has(wid)) {
+          ensureForecastStreamStats(wid).connected = false;
+        }
+      });
+    }
+    renderBackendPanelIfOpen();
+  }
+
+  function tapForecastStreamEvent(evType, evData, fallbackModelIds) {
+    const nowStr = nowHMS();
+    const typeStr = typeof evType === 'string' ? evType : '';
+    const snippet = forecastStreamSnippet(evType, evData);
+    const updateBucket = (bucket) => {
+      bucket.count = (Number.isFinite(Number(bucket.count)) ? Number(bucket.count) : 0) + 1;
+      bucket.lastAt = nowStr;
+      bucket.lastType = typeStr;
+      bucket.lastSnippet = snippet;
+      bucket.connected = true;
+    };
+    updateBucket(ensureForecastStreamStats('gateway'));
+    const wid = resolveStreamWorkerId(evType, evData, fallbackModelIds);
+    if (wid) {
+      updateBucket(ensureForecastStreamStats(wid));
+    }
+    renderBackendPanelIfOpen();
+  }
+
+  function tapForecastStreamError(fallbackModelIds) {
+    const gw = ensureForecastStreamStats('gateway');
+    gw.errors = (Number.isFinite(Number(gw.errors)) ? Number(gw.errors) : 0) + 1;
+    gw.connected = false;
+    (Array.isArray(fallbackModelIds) ? fallbackModelIds : []).forEach((mid) => {
+      const wid = workerIdForModel(mid);
+      if (wid) {
+        const wb = ensureForecastStreamStats(wid);
+        wb.errors = (Number.isFinite(Number(wb.errors)) ? Number(wb.errors) : 0) + 1;
+        wb.connected = false;
+      }
+    });
+    markForecastStreamDisconnected(fallbackModelIds);
+  }
+
   function launchForecastStream(asset, modelIds, isSingle) {
     if (!asset || !Array.isArray(modelIds) || !modelIds.length) return;
     if (typeof streamQuantGlassForecast !== 'function') return;
@@ -2979,6 +3171,7 @@
         }
       });
       updateStreamingFlag();
+      markForecastStreamDisconnected(modelIds);
       if (forecastCacheKey(state.symbol, state.mcHorizon) === cacheKey) {
         state.forecast.progressText = '';
         renderForecastPanel(ASSETS[state.symbol]);
@@ -2999,6 +3192,7 @@
           evType = arg1.type || arg1.event || '';
           evData = arg1.data !== undefined ? arg1.data : (arg1.payload !== undefined ? arg1.payload : arg1);
         }
+        tapForecastStreamEvent(evType, evData, modelIds);
         handleForecastSseEvent(cacheKey, symbol, horizon, evType, evData, modelIds);
         if (evType === 'stream_complete') {
           try { streamHandle.close(); } catch (_) {}
@@ -3006,6 +3200,7 @@
         }
       },
       onError: () => {
+        tapForecastStreamError(modelIds);
         try { streamHandle.close(); } catch (_) {}
         cleanup();
         probeQuantGlassHealth(false);
@@ -3014,6 +3209,7 @@
         cleanup();
       }
     });
+    markForecastStreamConnected(modelIds);
 
     if (isSingle) {
       activeSingleStreams.set(modelIds[0], streamHandle);
@@ -3563,6 +3759,8 @@
       theme: state.theme,
       kdir: state.kdir,
       kfill: state.kfill,
+      fontScale: state.fontScale === 'large' ? 'large' : 'standard',
+      crossAssetCollapsed: Boolean(state.crossAssetCollapsed),
       descSample: state.descSample,
       fibOverrides: fibOvObj,
       mcHorizon: state.mcHorizon,
@@ -3652,6 +3850,7 @@
 
     syncCrosshairButtonsFromState();
     syncChartUiButtonsFromCharts();
+    setCrossAssetCollapsed(state.crossAssetCollapsed, { skipResize: true });
   }
 
   function applySavedSnapshot(snap, opts = {}) {
@@ -3659,6 +3858,8 @@
     if (typeof snap.theme === 'string' && snap.theme) state.theme = snap.theme;
     if (typeof snap.kdir === 'string' && snap.kdir) state.kdir = snap.kdir;
     if (typeof snap.kfill === 'string' && snap.kfill) state.kfill = snap.kfill;
+    if (snap.fontScale === 'large' || snap.fontScale === 'standard') state.fontScale = snap.fontScale;
+    if (typeof snap.crossAssetCollapsed === 'boolean') state.crossAssetCollapsed = snap.crossAssetCollapsed;
     if (opts.restoreSymbol && typeof snap.symbol === 'string' && snap.symbol.trim()) {
       state.symbol = snap.symbol.trim().toUpperCase();
     }
@@ -3729,6 +3930,8 @@
     localStorage.setItem('qt_kdir', state.kdir);
     localStorage.setItem('qt_kfill', state.kfill);
     localStorage.setItem('qt_symbol', state.symbol);
+    localStorage.setItem('qt_fontsize', state.fontScale === 'large' ? 'large' : 'standard');
+    localStorage.setItem('qt_cross_asset_collapsed', state.crossAssetCollapsed ? '1' : '0');
 
     applyThemeAttrs();
     syncAllControlsFromState();
@@ -3760,6 +3963,8 @@
       localStorage.setItem('qt_kdir', state.kdir);
       localStorage.setItem('qt_kfill', state.kfill);
       localStorage.setItem('qt_symbol', state.symbol);
+      localStorage.setItem('qt_fontsize', state.fontScale === 'large' ? 'large' : 'standard');
+      localStorage.setItem('qt_cross_asset_collapsed', state.crossAssetCollapsed ? '1' : '0');
     } catch (_) {}
 
     if (typeof persistSavedState === 'function') {
@@ -3824,10 +4029,34 @@
       if (window.WatchlistNews && typeof window.WatchlistNews.close === 'function') {
         window.WatchlistNews.close();
       }
+      if (window.WatchlistFinancials && typeof window.WatchlistFinancials.close === 'function') {
+        window.WatchlistFinancials.close();
+      }
       if (window.PortfolioWorkspace && typeof window.PortfolioWorkspace.onActivate === 'function') {
         window.PortfolioWorkspace.onActivate();
       }
     } else {
+      requestAnimationFrame(() => {
+        dailyChart.resize();
+        weeklyChart.resize();
+        mcChart.render();
+      });
+    }
+  }
+
+  function setCrossAssetCollapsed(collapsed, opts = {}) {
+    state.crossAssetCollapsed = Boolean(collapsed);
+    try {
+      localStorage.setItem('qt_cross_asset_collapsed', state.crossAssetCollapsed ? '1' : '0');
+    } catch (_) {}
+    const strip = document.getElementById('crossAssetStrip');
+    const toggleBtn = document.getElementById('btnCrossAssetToggle');
+    if (strip) strip.classList.toggle('collapsed', state.crossAssetCollapsed);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('is-collapsed', state.crossAssetCollapsed);
+      toggleBtn.setAttribute('aria-expanded', state.crossAssetCollapsed ? 'false' : 'true');
+    }
+    if (!opts.skipResize) {
       requestAnimationFrame(() => {
         dailyChart.resize();
         weeklyChart.resize();
@@ -3842,6 +4071,9 @@
     if (typeof expanded === 'boolean') state.sidebar.expanded = expanded;
     if (tab) state.sidebar.tab = tab;
 
+    if (!state.sidebar.expanded && window.WatchlistFinancials && typeof window.WatchlistFinancials.close === 'function') {
+      window.WatchlistFinancials.close();
+    }
     if (sb) sb.classList.toggle('collapsed', !state.sidebar.expanded);
     if (toggleBtn) toggleBtn.setAttribute('aria-expanded', state.sidebar.expanded ? 'true' : 'false');
 
@@ -3851,6 +4083,14 @@
     document.querySelectorAll('[data-sb-panel]').forEach((panel) => {
       panel.hidden = panel.dataset.sbPanel !== state.sidebar.tab;
     });
+    if (state.sidebar.expanded && state.sidebar.tab === 'llm' && window.WatchlistFinancials && typeof window.WatchlistFinancials.syncSettingsForm === 'function') {
+      window.WatchlistFinancials.syncSettingsForm();
+    }
+    if (state.sidebar.expanded && state.sidebar.tab === 'backend') {
+      renderBackendPanel();
+      void probeSbServerHealth();
+      void probeQuantGlassHealth(false).then(() => renderBackendPanel());
+    }
 
     requestAnimationFrame(() => {
       dailyChart.resize();
@@ -3940,6 +4180,7 @@
       if (q.name && ASSETS[q.symbol]) ASSETS[q.symbol].name = q.name;
     });
     renderWatchlist();
+    markTopbarLastUpdated();
   }
 
   async function loadWatchlist() {
@@ -3951,6 +4192,9 @@
       refreshWatchlistQuotes();
       if (window.WatchlistNews && typeof window.WatchlistNews.onWatchlistChanged === 'function') {
         window.WatchlistNews.onWatchlistChanged(state.watchlist);
+      }
+      if (window.WatchlistFinancials && typeof window.WatchlistFinancials.onWatchlistChanged === 'function') {
+        window.WatchlistFinancials.onWatchlistChanged(state.watchlist);
       }
     }
   }
@@ -3983,6 +4227,9 @@
     if (window.WatchlistNews && typeof window.WatchlistNews.onWatchlistChanged === 'function') {
       window.WatchlistNews.onWatchlistChanged(state.watchlist, { addedSymbol: norm });
     }
+    if (window.WatchlistFinancials && typeof window.WatchlistFinancials.onWatchlistChanged === 'function') {
+      window.WatchlistFinancials.onWatchlistChanged(state.watchlist);
+    }
   }
 
   async function handleRemoveWatchlist(sym) {
@@ -3998,6 +4245,9 @@
     renderWatchlist();
     if (window.WatchlistNews && typeof window.WatchlistNews.onWatchlistChanged === 'function') {
       window.WatchlistNews.onWatchlistChanged(state.watchlist);
+    }
+    if (window.WatchlistFinancials && typeof window.WatchlistFinancials.onWatchlistChanged === 'function') {
+      window.WatchlistFinancials.onWatchlistChanged(state.watchlist);
     }
   }
 
@@ -4122,6 +4372,165 @@
     }
   }
 
+  // Backend module rows in the backend panel. State sources are real
+  // probes only: /api/health for the in-process server (cached in
+  // state.sbHealth), state.forecast for the QuantGlass group. Modules
+  // without a dedicated probe derive from the server probe and say so.
+  const SB_MODULES = [
+    { id: 'server', labelKey: 'models.modServer', fb: '主伺服器', port: null, endpoints: ['GET /api/health', 'GET /api/chart', 'GET /api/quotes', 'GET /api/macro', 'GET /api/fundamentals', 'GET /api/margin', 'GET /api/fib-entry', 'POST /api/shutdown'], errKey: null },
+    { id: 'gateway', labelKey: 'models.modGateway', fb: 'QuantGlass Gateway', port: 8000, endpoints: ['GET /api/qg/health', 'POST /api/qg/start', 'GET /api/qg/forecast/stream'], errKey: 'qgError' },
+    { id: 'trainable', labelKey: 'models.modTrainable', fb: 'Trainable Worker', port: 8002, endpoints: ['GET /api/qg/health (workers.trainable)'], errKey: 'qgError' },
+    { id: 'kronos', labelKey: 'models.modKronos', fb: 'Kronos Worker', port: 8004, endpoints: ['GET /api/qg/health (workers.kronos)'], errKey: 'qgError' },
+    { id: 'autogluon', labelKey: 'models.modAutogluon', fb: 'AutoGluon Worker', port: 8006, endpoints: ['GET /api/qg/health (workers.autogluon)'], errKey: 'qgError' },
+    { id: 'market', labelKey: 'models.modMarket', fb: '行情/圖表模組', port: null, endpoints: ['GET /api/chart', 'GET /api/quotes', 'GET /api/macro', 'GET /api/fundamentals', 'GET /api/margin', 'GET /api/fib-entry'], errKey: null },
+    { id: 'ledger', labelKey: 'models.modLedger', fb: '帳本/狀態模組', port: null, endpoints: ['GET|POST /api/portfolio', 'POST /api/portfolio/resolve', 'POST /api/portfolio/quotes', 'POST /api/portfolio/gatekeeper/review', 'GET|POST /api/state', 'GET|POST /api/watchlist'], errKey: null },
+    { id: 'gatekeeper', labelKey: 'models.modGatekeeper', fb: 'Discipline Gatekeeper', port: null, endpoints: ['POST /api/portfolio/gatekeeper/review'], errKey: null },
+  ];
+
+  function getGatekeeperByokReadiness() {
+    const wf = global.WatchlistFinancials;
+    if (!wf || typeof wf.getRawLlmSettings !== 'function') return { known: false, ready: false };
+    try {
+      const s = wf.getRawLlmSettings() || {};
+      const ready = Boolean(typeof s.apiKey === 'string' && s.apiKey.trim() && typeof s.model === 'string' && s.model.trim());
+      return { known: true, ready };
+    } catch (_) {
+      return { known: false, ready: false };
+    }
+  }
+
+  function sbModuleState(mod, fc) {
+    const health = state.sbHealth || null;
+    const serverUp = Boolean(health && health.ok);
+    const wks = fc.qgWorkers || {};
+    const hm = state.healthMeta || {};
+    switch (mod.id) {
+      case 'server': return { up: serverUp, checked: Boolean(health), err: health && health.error ? String(health.error) : '', derived: false };
+      case 'gateway': return { up: Boolean(fc.qgOnline), checked: Boolean(hm.qgCheckedOnce), err: fc.qgError ? String(fc.qgError) : '', derived: false };
+      case 'trainable': return { up: Boolean(wks.trainable), checked: Boolean(hm.qgCheckedOnce), err: fc.qgError ? String(fc.qgError) : '', derived: false };
+      case 'kronos': return { up: Boolean(wks.kronos), checked: Boolean(hm.qgCheckedOnce), err: fc.qgError ? String(fc.qgError) : '', derived: false };
+      case 'autogluon': return { up: Boolean(wks.autogluon), checked: Boolean(hm.qgCheckedOnce), err: fc.qgError ? String(fc.qgError) : '', derived: false };
+      case 'market': {
+        const hasSignal = state.offlineMode || hm.quotesOk !== null || hm.macroOk !== null;
+        if (!health && !hasSignal) return { up: false, checked: false, err: '', derived: true };
+        const dataFailed = Boolean(state.offlineMode || (hm.quotesOk === false && hm.macroOk === false));
+        const up = serverUp && !dataFailed;
+        return { up, checked: true, err: '', derived: !hasSignal };
+      }
+      case 'ledger':
+        return { up: serverUp, checked: Boolean(health), err: '', derived: true };
+      case 'gatekeeper': {
+        if (!health) return { up: false, checked: false, err: '', derived: true };
+        const byok = getGatekeeperByokReadiness();
+        if (!serverUp) return { up: false, checked: true, err: '', derived: true };
+        if (byok.known && !byok.ready) {
+          return { up: false, checked: true, err: '', derived: true, statusLabel: t('backend.byokMissing', null, '未設定 BYOK 金鑰') };
+        }
+        return { up: true, checked: true, err: '', derived: true };
+      }
+      default: return { up: serverUp, checked: Boolean(health), err: '', derived: true };
+    }
+  }
+
+  function renderBackendPanel() {
+    const badge = document.getElementById('sbBackendStateBadge');
+    const health = state.sbHealth || null;
+    if (badge) {
+      badge.textContent = !health
+        ? t('models.modUnchecked', null, '未探測')
+        : health.ok
+          ? t('models.onlinePill', null, '連線')
+          : t('models.offline', null, '離線');
+      badge.className = `sb-badge mono ${health && health.ok ? 'up' : health ? 'is-offline' : ''}`;
+    }
+    renderSbModules(state.forecast);
+  }
+
+  function sbStreamDetailHtml(mod, fc, st) {
+    const streamIds = ['gateway', 'trainable', 'kronos', 'autogluon'];
+    if (!streamIds.includes(mod.id)) {
+      const notes = [];
+      if (mod.id === 'server') {
+        const h = state.sbHealth;
+        if (h && h.cacheEntries !== null && h.ttl !== null) {
+          notes.push(`<div>${escapeHtml(t('backend.cacheSummary', { entries: h.cacheEntries, ttl: h.ttl }, `快取 ${h.cacheEntries} 筆 · TTL ${h.ttl}s`))}</div>`);
+        }
+      } else if (mod.id === 'market') {
+        const hm = state.healthMeta || {};
+        const fmtFlag = (v) => (v === true ? t('models.onlinePill', null, '連線') : v === false ? t('models.offline', null, '離線') : t('models.modUnchecked', null, '未探測'));
+        notes.push(`<div>${escapeHtml(t('backend.marketStatus', { quotes: fmtFlag(hm.quotesOk), macro: fmtFlag(hm.macroOk) }, `跨資產報價：${fmtFlag(hm.quotesOk)} · 總經：${fmtFlag(hm.macroOk)}`))}</div>`);
+      } else if (mod.id === 'ledger') {
+        notes.push(`<div>${escapeHtml(t('backend.derivedFromServer', null, '狀態衍生自 /api/health（無獨立探測）'))}</div>`);
+      } else if (mod.id === 'gatekeeper') {
+        const byok = getGatekeeperByokReadiness();
+        if (byok.known) {
+          notes.push(`<div>${escapeHtml(byok.ready ? t('backend.byokReady', null, 'BYOK 金鑰與模型已設定') : t('backend.byokMissing', null, '未設定 BYOK 金鑰'))}</div>`);
+        }
+        notes.push(`<div>${escapeHtml(t('backend.derivedFromServer', null, '狀態衍生自 /api/health（無獨立探測）'))}</div>`);
+      }
+      notes.push(`<div>${escapeHtml(t('backend.streamPollingOnly', null, '無即時串流（輪詢）'))}</div>`);
+      return notes.join('');
+    }
+    const stats = ensureForecastStreamStats(mod.id);
+    const isConnected = Boolean(stats.connected && st && st.up);
+    const parts = [];
+    parts.push(`<div>${escapeHtml(isConnected ? t('backend.streamConnected', null, '即時串流連線中') : t('backend.streamDisconnected', null, '即時串流未連線'))}</div>`);
+    const count = Number.isFinite(Number(stats.count)) ? Number(stats.count) : 0;
+    const errors = Number.isFinite(Number(stats.errors)) ? Number(stats.errors) : 0;
+    if (count > 0) {
+      parts.push(`<div>${escapeHtml(t('backend.streamStats', { count, time: stats.lastAt || '', type: stats.lastType || '' }, `${count} 個事件 · 最後 ${stats.lastAt || ''} (${stats.lastType || ''})`))}</div>`);
+      if (stats.lastSnippet) {
+        parts.push(`<div>${escapeHtml(t('backend.streamLatest', null, '最近事件'))}: ${escapeHtml(String(stats.lastSnippet).slice(0, 80))}</div>`);
+      }
+      if (errors > 0) {
+        parts.push(`<div class="sb-mod-error">${escapeHtml(t('backend.streamErrors', { count: errors }, `錯誤 ${errors} 次`))}</div>`);
+      }
+    } else {
+      parts.push(`<div>${escapeHtml(t('backend.streamWaiting', null, '等候預測事件'))}</div>`);
+      if (errors > 0) {
+        parts.push(`<div class="sb-mod-error">${escapeHtml(t('backend.streamErrors', { count: errors }, `錯誤 ${errors} 次`))}</div>`);
+      }
+    }
+    if (mod.id === 'gateway') {
+      const ready = Number.isFinite(Number(fc.qgReadyCount)) ? Number(fc.qgReadyCount) : 0;
+      const total = Number.isFinite(Number(fc.qgTotalCount)) ? Number(fc.qgTotalCount) : 0;
+      parts.push(`<div>${escapeHtml(t('backend.readyLabel', null, '就緒'))}: ${ready}/${total}</div>`);
+    }
+    return parts.join('');
+  }
+
+  function renderSbModules(fc) {
+    const list = document.getElementById('sbModList');
+    if (!list) return;
+    const openId = state.sbOpenModule || null;
+    list.innerHTML = SB_MODULES.map((mod) => {
+      const st = sbModuleState(mod, fc);
+      const label = t(mod.labelKey, null, mod.fb);
+      const statusTxt = !st.checked ? t('models.modUnchecked', null, '未探測') : (st.statusLabel ? st.statusLabel : (st.up ? t('models.onlinePill', null, '連線') : t('models.offline', null, '離線')));
+      const expanded = openId === mod.id;
+      const detail = expanded ? `<div class="sb-mod-detail mono">${mod.endpoints.map((e) => `<div>${escapeHtml(e)}</div>`).join('')}${sbStreamDetailHtml(mod, fc, st)}${st.err ? `<div class="sb-mod-error">${escapeHtml(st.err)}</div>` : ''}</div>` : '';
+      return `<div class="sb-mod-row"><button type="button" class="sb-mod-head" data-sb-mod="${mod.id}" aria-expanded="${expanded ? 'true' : 'false'}"><span class="sb-wk${st.up && st.checked ? ' up' : ''}${!st.up && st.checked ? ' is-offline' : ''}"><i></i></span><span class="sb-mod-name">${escapeHtml(label)}${mod.port ? ` <span class="sb-mod-port">:${mod.port}</span>` : ''}</span><span class="sb-mod-state mono">${escapeHtml(statusTxt)}</span><span class="sb-mod-caret" aria-hidden="true">${expanded ? '▾' : '▸'}</span></button>${detail}</div>`;
+    }).join('');
+    list.querySelectorAll('[data-sb-mod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.sbMod;
+        state.sbOpenModule = state.sbOpenModule === id ? null : id;
+        renderBackendPanel();
+      });
+    });
+  }
+
+  async function probeSbServerHealth() {
+    try {
+      const res = await fetch('/api/health', { credentials: 'same-origin' });
+      const data = res && typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+      state.sbHealth = data && typeof data === 'object' ? { ok: Boolean(res && res.ok && data.ok), cacheEntries: Number.isFinite(Number(data.cacheEntries)) ? Number(data.cacheEntries) : null, ttl: data.ttl ?? null, error: res && res.ok ? '' : `HTTP ${res ? res.status : '?'}` } : { ok: false, cacheEntries: null, ttl: null, error: 'invalid response' };
+    } catch (err) {
+      state.sbHealth = { ok: false, cacheEntries: null, ttl: null, error: String((err && err.message) || err) };
+    }
+    if (state.sidebar && state.sidebar.expanded && state.sidebar.tab === 'backend') renderBackendPanel();
+  }
+
   function bindSidebarControls() {
     const toggleBtn = document.getElementById('btnSidebarToggle');
     if (toggleBtn) {
@@ -4147,6 +4556,62 @@
         }
       });
     });
+
+    // Rail popovers (crosshair sync + language, bottom-left icons) are
+    // mutually exclusive with each other and with the sidebar drawer:
+    // opening any one closes the other two. Coordination lives here only;
+    // the language popover itself lives in i18n.js and notifies via the
+    // 'quant:rail-popover-open' event (no-ops harmlessly if app.js absent).
+    const closeRailPopovers = () => {
+      if (global.QuantI18n && typeof global.QuantI18n.setLangPopoverOpen === 'function') {
+        global.QuantI18n.setLangPopoverOpen(false);
+      }
+      const crossPop = document.getElementById('crosshairSyncPopover');
+      const crossBtn = document.getElementById('btnCrosshairSync');
+      if (crossPop) crossPop.hidden = true;
+      if (crossBtn) {
+        crossBtn.setAttribute('aria-expanded', 'false');
+        crossBtn.classList.remove('is-open');
+      }
+    };
+    global.__closeRailPopovers = closeRailPopovers;
+    document.addEventListener('quant:rail-popover-open', (e) => {
+      const src = e.detail && e.detail.source;
+      if (src !== 'crosshair') closeRailPopovers();
+      if (state.sidebar.expanded) setSidebarState(false, state.sidebar.tab);
+    });
+    const _tabBtnObserver = (btn) => {
+      btn.addEventListener('click', () => {
+        if (state.sidebar.expanded) closeRailPopovers();
+      }, true);
+    };
+    document.querySelectorAll('[data-sb-tab]').forEach(_tabBtnObserver);
+
+    // Capture-phase click guard: opening either bottom-left popover closes
+    // the sidebar drawer BEFORE the popover's own document click handler
+    // can treat that same click as an outside click and re-close it.
+    // (i18n.js dispatches on `doc`, which does not bubble to document.)
+    const bindRailPopoverGuard = (btnId, popId) => {
+      const btn = document.getElementById(btnId);
+      const pop = document.getElementById(popId);
+      if (!btn || !pop) return;
+      btn.addEventListener('click', () => {
+        if (pop.hidden) {
+          if (state.sidebar.expanded) setSidebarState(false, state.sidebar.tab);
+          const otherId = popId === 'langPopover' ? 'crosshairSyncPopover' : 'langPopover';
+          const otherBtnId = popId === 'langPopover' ? 'btnCrosshairSync' : 'btnSidebarLang';
+          const other = document.getElementById(otherId);
+          const otherBtn = document.getElementById(otherBtnId);
+          if (other) other.hidden = true;
+          if (otherBtn) {
+            otherBtn.setAttribute('aria-expanded', 'false');
+            otherBtn.classList.remove('is-open');
+          }
+        }
+      }, true);
+    };
+    bindRailPopoverGuard('btnSidebarLang', 'langPopover');
+    bindRailPopoverGuard('btnCrosshairSync', 'crosshairSyncPopover');
 
     const wlInput = document.getElementById('watchlistAddInput');
     const wlAddBtn = document.getElementById('btnWatchlistAdd');
@@ -4381,6 +4846,19 @@
     bindChartParamInputs();
     bindSidebarControls();
 
+    const crossAssetToggleBtn = document.getElementById('btnCrossAssetToggle');
+    if (crossAssetToggleBtn) {
+      crossAssetToggleBtn.addEventListener('click', () => {
+        setCrossAssetCollapsed(!state.crossAssetCollapsed);
+      });
+    }
+    const crossAssetCollapseBtn = document.getElementById('btnCrossAssetCollapse');
+    if (crossAssetCollapseBtn) {
+      crossAssetCollapseBtn.addEventListener('click', () => {
+        setCrossAssetCollapsed(true);
+      });
+    }
+
     buildToolRail(document.getElementById('dailyToolRail'), dailyChart);
     buildToolRail(document.getElementById('weeklyToolRail'), weeklyChart);
 
@@ -4408,6 +4886,19 @@
       requestAnimationFrame(refreshAllThemesAndCharts);
     });
 
+    const fontSizeSwitcher = document.getElementById('fontSizeSwitcher');
+    if (fontSizeSwitcher) {
+      fontSizeSwitcher.addEventListener('click', (e) => {
+        const btn = e.target.closest('.t-btn');
+        if (!btn) return;
+        const next = btn.dataset.fontsizeVal === 'large' ? 'large' : 'standard';
+        if (next === state.fontScale) return;
+        state.fontScale = next;
+        localStorage.setItem('qt_fontsize', state.fontScale);
+        requestAnimationFrame(refreshAllThemesAndCharts);
+      });
+    }
+
     const crosshairSyncSwitcher = document.getElementById('crosshairSyncSwitcher');
     if (crosshairSyncSwitcher) {
       crosshairSyncSwitcher.addEventListener('click', (e) => {
@@ -4432,6 +4923,9 @@
         crosshairSyncPopover.hidden = !open;
         btnCrosshairSync.setAttribute('aria-expanded', open ? 'true' : 'false');
         btnCrosshairSync.classList.toggle('is-open', Boolean(open));
+        if (open) {
+          document.dispatchEvent(new CustomEvent('quant:rail-popover-open', { bubbles: true, detail: { source: 'crosshair' } }));
+        }
       };
       btnCrosshairSync.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -5269,12 +5763,10 @@
         saveCurrentPageState();
         return;
       }
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-      if (e.key === '/') {
-        e.preventDefault();
-        document.getElementById('symbolInput').focus();
-        return;
-      }
+      const target = e.target;
+      const tag = target && target.tagName ? target.tagName.toUpperCase() : '';
+      if (e.isComposing || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'Escape') {
         const nhPop = document.getElementById('navHealthPopover');
         const nhPill = document.getElementById('navHealthPill');
@@ -5282,11 +5774,19 @@
           nhPop.hidden = true;
           if (nhPill) nhPill.setAttribute('aria-expanded', 'false');
         }
-        dailyChart.setTool('crosshair');
-        weeklyChart.setTool('crosshair');
-        document.querySelectorAll('.tv-tool-rail').forEach((r) => {
-          r.querySelectorAll('[data-tool]').forEach((b, i) => b.classList.toggle('active', i === 0));
-        });
+        if (state.activeView !== 'portfolio') {
+          dailyChart.setTool('crosshair');
+          weeklyChart.setTool('crosshair');
+          document.querySelectorAll('.tv-tool-rail').forEach((r) => {
+            r.querySelectorAll('[data-tool]').forEach((b, i) => b.classList.toggle('active', i === 0));
+          });
+        }
+        return;
+      }
+      if (state.activeView === 'portfolio') return;
+      if (e.key === '/') {
+        e.preventDefault();
+        document.getElementById('symbolInput').focus();
         return;
       }
       const idx = parseInt(e.key, 10) - 1;
@@ -5335,6 +5835,7 @@
             if (!res || !res.ok || res.symbol !== state.symbol) return;
             state.offlineMode = false;
             state.healthMeta.assetFetchedAtMs = Date.now();
+            markTopbarLastUpdated(state.healthMeta.assetFetchedAtMs);
             const asset = ASSETS[state.symbol];
             if (!asset) return;
             renderActiveQuoteBar(asset);
@@ -5369,7 +5870,10 @@
     renderTickerStrip();
     renderWatchlist();
     renderSidebarModelsPanel();
+    renderBackendPanel();
     evaluateAndRenderHealth();
+    renderTopbarNowClock();
+    renderTopbarLastUpdated();
 
     const asset = state.symbol ? ASSETS[state.symbol] : null;
     if (asset) {
@@ -5386,6 +5890,7 @@
   }
 
   applyThemeAttrs();
+  setCrossAssetCollapsed(state.crossAssetCollapsed, { skipResize: true });
   renderMacroWidgets();
   renderTickerStrip();
   renderEmptyWorkspace();
@@ -5404,6 +5909,10 @@
   hydrateCrossAssetsAndMacro();
   loadWatchlist();
   probeQuantGlassHealth(true);
+  renderTopbarNowClock();
+  renderTopbarLastUpdated();
+  if (topbarClockTimer) clearInterval(topbarClockTimer);
+  topbarClockTimer = setInterval(renderTopbarNowClock, 1000);
   healthRenderTimer = setInterval(evaluateAndRenderHealth, 30000);
   priceAutoRefreshTimer = setInterval(autoRefreshMarketPrices, PRICE_AUTO_REFRESH_MS);
 
@@ -5458,5 +5967,38 @@
       getActiveSymbol: () => state.symbol
     });
     window.WatchlistNews.scheduleBootPreload();
+  }
+  // WatchlistFinancials initialization (strictly on-demand: no boot preload per D-16)
+  if (window.WatchlistFinancials && typeof window.WatchlistFinancials.init === 'function') {
+    window.WatchlistFinancials.init({
+      drawerEl: document.getElementById('watchlistFinancialsDrawer'),
+      triggerBtn: document.getElementById('btnWatchlistFinancials'),
+      sidebarEl: document.getElementById('leftSidebar'),
+      settingsEl: document.getElementById('llmSettingsMount'),
+      onOpenSettings: () => setSidebarState(true, 'llm'),
+      onSelectSymbol: (sym) => {
+        setActiveView('terminal');
+        selectSymbol(sym);
+      },
+      getWatchlist: () => (Array.isArray(state.watchlist) ? state.watchlist.slice() : []),
+      getActiveSymbol: () => state.symbol,
+      onBeforeOpen: () => {
+        if (window.WatchlistNews && typeof window.WatchlistNews.close === 'function') {
+          window.WatchlistNews.close();
+        }
+      }
+    });
+    document.addEventListener('quant:open-sidebar-tab', (ev) => {
+      const tab = ev && ev.detail && ev.detail.tab;
+      if (tab) setSidebarState(true, tab);
+    });
+    const wfNewsBtn = document.getElementById('btnWatchlistNews');
+    if (wfNewsBtn) {
+      wfNewsBtn.addEventListener('click', () => {
+        if (window.WatchlistFinancials && typeof window.WatchlistFinancials.close === 'function') {
+          window.WatchlistFinancials.close();
+        }
+      });
+    }
   }
 })(window);

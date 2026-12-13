@@ -16,6 +16,11 @@ Endpoints
   GET  /api/health
   GET  /api/watchlist/news
   POST /api/watchlist/news/translate
+  POST /api/watchlist/financials/summary
+  POST /api/watchlist/financials/test-connection
+  POST /api/watchlist/financials/models
+  POST /api/portfolio/gatekeeper/review
+  POST /api/portfolio/gatekeeper/review/stream
 
 Data source: Yahoo Finance v8 chart API, in-memory TTL cache (60 s).
 """
@@ -30,6 +35,7 @@ import io
 import json
 import math
 import os
+import queue
 import re
 import socket
 import subprocess
@@ -50,6 +56,8 @@ from pathlib import Path
 
 # Watchlist news module
 from watchlist_news import build_watchlist_news, translate_article_summary
+from watchlist_financials import build_watchlist_financials_summary, get_cached_financials_summary, list_llm_models, test_llm_connection
+from discipline_gatekeeper import run_discipline_gatekeeper, run_discipline_gatekeeper_all
 
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "site" / "public"
@@ -64,6 +72,10 @@ VALID_PORTFOLIO_MARKETS = ("TW", "TWO", "US", "JP")
 PORTFOLIO_MARKET_CURRENCY = {"TW": "TWD", "TWO": "TWD", "US": "USD", "JP": "JPY"}
 VALID_PORTFOLIO_CURRENCIES = ("TWD", "USD", "JPY")
 DEFAULT_MARKET_MIN_SHARES = {"TW": 1, "TWO": 1, "US": 1, "JP": 100}
+VALID_PORTFOLIO_TX_REASON_CATS = ("open_position", "add_position", "reduce_position", "take_profit", "stop_loss", "recurring_buy", "other")
+_PORTFOLIO_TX_ID_RE = re.compile(r"^tx_\d{8}T\d{6}Z_[0-9a-z]{6}$")
+PORTFOLIO_GOAL_MAX_LEN = 4000
+HOLDING_THESIS_MAX_LEN = 1000
 def _resolve_forecast_engine_root() -> Path:
     for env_key in ("FORECAST_ENGINE_ROOT", "PRICE_PREDICTION_ROOT"):
         val = os.environ.get(env_key, "").strip()
@@ -1171,6 +1183,69 @@ def _is_valid_iso_date(s: object) -> bool:
         return False
 
 
+def _is_valid_iso_timestamp(s: object) -> bool:
+    if not isinstance(s, str):
+        return False
+    stripped = s.strip()
+    if not (1 <= len(stripped) <= 64):
+        return False
+    if "T" not in stripped and "t" not in stripped:
+        return False
+    try:
+        datetime.fromisoformat(stripped.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def _default_investment_goal() -> dict:
+    return {"strategy": "", "allocationPrinciples": "", "updatedAt": None}
+
+
+def _sanitize_investment_goal(raw: object) -> dict:
+    if not isinstance(raw, dict):
+        return _default_investment_goal()
+    strategy = raw.get("strategy")
+    principles = raw.get("allocationPrinciples")
+    updated_at = raw.get("updatedAt")
+    return {
+        "strategy": (strategy.strip()[:PORTFOLIO_GOAL_MAX_LEN] if isinstance(strategy, str) else ""),
+        "allocationPrinciples": (principles.strip()[:PORTFOLIO_GOAL_MAX_LEN] if isinstance(principles, str) else ""),
+        "updatedAt": updated_at.strip() if _is_valid_iso_timestamp(updated_at) else None,
+    }
+
+
+def _sanitize_portfolio_document(doc: dict) -> dict:
+    copied = dict(doc)
+    copied["investmentGoal"] = _sanitize_investment_goal(doc.get("investmentGoal"))
+    holdings = doc.get("holdings") or []
+    if isinstance(holdings, list):
+        sanitized_holdings = []
+        for holding in holdings:
+            if not isinstance(holding, dict):
+                sanitized_holdings.append(holding)
+                continue
+            holding_copy = dict(holding)
+            trimmed_thesis = str(holding.get("thesis") or "").strip()[:HOLDING_THESIS_MAX_LEN]
+            trimmed_inv = str(holding.get("invalidationCondition") or "").strip()[:HOLDING_THESIS_MAX_LEN]
+            ts_raw = holding.get("thesisUpdatedAt")
+            ts_or_none = ts_raw.strip() if _is_valid_iso_timestamp(ts_raw) else None
+            if (
+                "thesis" in holding
+                or "invalidationCondition" in holding
+                or "thesisUpdatedAt" in holding
+                or trimmed_thesis != ""
+                or trimmed_inv != ""
+                or ts_or_none is not None
+            ):
+                holding_copy["thesis"] = trimmed_thesis
+                holding_copy["invalidationCondition"] = trimmed_inv
+                holding_copy["thesisUpdatedAt"] = ts_or_none
+            sanitized_holdings.append(holding_copy)
+        copied["holdings"] = sanitized_holdings
+    return copied
+
+
 def _is_finite_num(v: object) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -1195,6 +1270,20 @@ def validate_portfolio_document(doc: object) -> list[str]:
     if target_cash is not None and (not _is_finite_num(target_cash) or target_cash < 0 or target_cash > 100):
         errors.append("現金目標比例必須介於 0% 到 100%")
 
+    goal = doc.get("investmentGoal")
+    if goal is not None:
+        if not isinstance(goal, dict):
+            errors.append("全組合投資目標格式錯誤")
+        else:
+            for field in ("strategy", "allocationPrinciples"):
+                if field in goal and goal.get(field) is not None:
+                    val = goal.get(field)
+                    if not isinstance(val, str) or len(val.strip()) > PORTFOLIO_GOAL_MAX_LEN:
+                        errors.append(f"投資目標 {field} 格式錯誤或超過 {PORTFOLIO_GOAL_MAX_LEN} 字")
+            if "updatedAt" in goal and goal.get("updatedAt") is not None and goal.get("updatedAt") != "":
+                if not _is_valid_iso_timestamp(goal.get("updatedAt")):
+                    errors.append("投資目標更新時間格式錯誤")
+
     if not isinstance(holdings, list):
         return errors
 
@@ -1213,6 +1302,14 @@ def validate_portfolio_document(doc: object) -> list[str]:
             errors.append(f"第 {idx} 項股票代碼不可空白")
         if entry.get("name") is not None and not isinstance(entry.get("name"), str):
             errors.append(f"第 {idx} 項名稱格式錯誤")
+        for field, label in (("thesis", "持股理由"), ("invalidationCondition", "失效條件")):
+            if field in entry and entry.get(field) is not None:
+                val = entry.get(field)
+                if not isinstance(val, str) or len(val.strip()) > HOLDING_THESIS_MAX_LEN:
+                    errors.append(f"第 {idx} 項{label}格式錯誤或超過 {HOLDING_THESIS_MAX_LEN} 字")
+        if "thesisUpdatedAt" in entry and entry.get("thesisUpdatedAt") is not None and entry.get("thesisUpdatedAt") != "":
+            if not _is_valid_iso_timestamp(entry.get("thesisUpdatedAt")):
+                errors.append(f"第 {idx} 項持股理由更新時間格式錯誤")
 
         manual = entry.get("manualPriceOverride")
         if manual is not None:
@@ -1269,8 +1366,10 @@ def _default_portfolio_ledger() -> dict:
             "holdings": [],
             "cash": {"TWD": 0, "USD": 0, "JPY": 0},
             "targetCashWeightPct": 0,
+            "investmentGoal": _default_investment_goal(),
         },
         "history": [],
+        "transactions": [],
         "quoteCache": {"quotes": [], "fx": None, "fetchedAt": None},
         "settings": {
             "gapThresholdPct": 5,
@@ -1353,6 +1452,177 @@ def _sanitize_portfolio_history(raw_history: object) -> list[dict]:
                     entry["note"] = cleaned_note
             by_date[date] = entry
     return [by_date[d] for d in sorted(by_date)]
+
+
+def _sanitize_portfolio_transactions(raw_transactions: object, strict: bool = False) -> list[dict]:
+    """Allowlist-rebuild transactions (top-level sibling of history).
+
+    strict=True (save path): any invalid row raises UpstreamError(400)
+    so the whole save is rejected before any write (D-04/D-10).
+    strict=False (read path): drop only individually unreadable rows.
+    Non-list input: strict rejects, tolerant returns [].
+    """
+    def _fail(index: int, reason: str) -> None:
+        if strict:
+            raise UpstreamError(400, f"transactions[{index}]: {reason}")
+
+    if not isinstance(raw_transactions, list):
+        if strict:
+            raise UpstreamError(400, "transactions: must be a list")
+        return []
+    # First pass: per-row field validation, index-preserving for errors.
+    cleaned: list[tuple[int, dict]] = []
+    for idx, row in enumerate(raw_transactions):
+        if not isinstance(row, dict):
+            _fail(idx, "row must be an object")
+            continue
+        tx_id = row.get("id")
+        if not isinstance(tx_id, str) or not _PORTFOLIO_TX_ID_RE.fullmatch(tx_id):
+            _fail(idx, "id must match tx_<YYYYMMDDTHHMMSSZ>_<6-char base36>")
+            continue
+        date = row.get("date")
+        if not _is_valid_iso_date(date):
+            _fail(idx, "date must be a valid ISO date")
+            continue
+        market = row.get("market")
+        if market not in VALID_PORTFOLIO_MARKETS:
+            _fail(idx, "market must be one of TW/TWO/US/JP")
+            continue
+        raw_symbol = row.get("symbol")
+        if not isinstance(raw_symbol, str) or not raw_symbol.strip() or len(raw_symbol.strip()) > 32:
+            _fail(idx, "symbol must be a non-empty string <= 32 chars")
+            continue
+        symbol = raw_symbol.strip().upper()
+        name = row.get("name")
+        if not isinstance(name, str) or len(name) > 120:
+            _fail(idx, "name must be a string <= 120 chars")
+            continue
+        side = row.get("side")
+        if side not in ("buy", "sell"):
+            _fail(idx, "side must be buy or sell")
+            continue
+        quantity = row.get("quantity")
+        price = row.get("price")
+        amount = row.get("amount")
+        if not _is_finite_num(quantity) or float(quantity) <= 0:
+            _fail(idx, "quantity must be a finite number > 0")
+            continue
+        if not _is_finite_num(price) or float(price) <= 0:
+            _fail(idx, "price must be a finite number > 0")
+            continue
+        if not _is_finite_num(amount) or float(amount) <= 0:
+            _fail(idx, "amount must be a finite number > 0")
+            continue
+        if abs(round(float(quantity) * float(price), 2) - float(amount)) > 0.01:
+            _fail(idx, "amount must equal round(quantity*price, 2) within 0.01")
+            continue
+        currency = row.get("currency")
+        if currency != PORTFOLIO_MARKET_CURRENCY[market]:
+            _fail(idx, "currency must match the market currency")
+            continue
+        reason_cat = row.get("reasonCat")
+        if reason_cat not in VALID_PORTFOLIO_TX_REASON_CATS:
+            _fail(idx, "reasonCat is not in the allowed vocabulary")
+            continue
+        raw_note = row.get("note")
+        if raw_note is not None and not isinstance(raw_note, str):
+            _fail(idx, "note must be a string")
+            continue
+        note = raw_note.strip()[:240] if isinstance(raw_note, str) else ""
+        realized_pl = row.get("realizedPl")
+        realized_pl_twd = row.get("realizedPlTwd")
+        reversal_of = row.get("reversalOf")
+        if reversal_of is not None and not isinstance(reversal_of, str):
+            _fail(idx, "reversalOf must be null or a transaction id string")
+            continue
+        pl_finite = _is_finite_num(realized_pl) and _is_finite_num(realized_pl_twd)
+        pl_null = realized_pl is None and realized_pl_twd is None
+        if reversal_of:
+            if not (pl_finite or pl_null):
+                _fail(idx, "reversal transactions require both realized fields finite or both null")
+                continue
+        elif side == "sell":
+            if not pl_finite:
+                _fail(idx, "sell transactions require finite realizedPl and realizedPlTwd")
+                continue
+        else:
+            if not pl_null:
+                _fail(idx, "buy transactions must have null realizedPl/realizedPlTwd")
+                continue
+        created_at = row.get("createdAt")
+        if created_at is not None and not isinstance(created_at, str):
+            _fail(idx, "createdAt must be an ISO string")
+            continue
+        updated_at = row.get("updatedAt")
+        if updated_at is not None and not _is_valid_iso_timestamp(updated_at):
+            _fail(idx, "updatedAt must be a valid ISO timestamp")
+            continue
+        entry: dict = {
+            "id": tx_id,
+            "date": date,
+            "market": market,
+            "symbol": symbol,
+            "name": name,
+            "side": side,
+            "quantity": float(quantity),
+            "price": float(price),
+            "amount": float(amount),
+            "currency": currency,
+            "realizedPl": float(realized_pl) if _is_finite_num(realized_pl) else None,
+            "realizedPlTwd": float(realized_pl_twd) if _is_finite_num(realized_pl_twd) else None,
+            "reasonCat": reason_cat,
+            "reversalOf": reversal_of,
+            "createdAt": created_at if isinstance(created_at, str) else "",
+        }
+        if note:
+            entry["note"] = note
+        if isinstance(updated_at, str) and updated_at.strip():
+            entry["updatedAt"] = updated_at.strip()
+        cleaned.append((idx, entry))
+    seen_ids: set[str] = set()
+    for idx, entry in cleaned:
+        if entry["id"] in seen_ids:
+            _fail(idx, f"duplicate id {entry['id']}")
+        seen_ids.add(entry["id"])
+    if strict:
+        # duplicate check above already raised; rebuild without dupes only defensively
+        deduped: list[dict] = []
+        seen2: set[str] = set()
+        for _i, e in cleaned:
+            if e["id"] not in seen2:
+                seen2.add(e["id"])
+                deduped.append(e)
+        cleaned = [(i, e) for i, e in enumerate(deduped)]
+    else:
+        deduped2: list[tuple[int, dict]] = []
+        seen3: set[str] = set()
+        for i, e in cleaned:
+            if e["id"] not in seen3:
+                seen3.add(e["id"])
+                deduped2.append((i, e))
+        cleaned = deduped2
+    by_id = {e["id"]: e for _i, e in cleaned}
+    reversed_targets: set[str] = set()
+    drop_ids: set[str] = set()
+    for idx, entry in cleaned:
+        target_id = entry.get("reversalOf")
+        if target_id is None:
+            continue
+        target = by_id.get(target_id)
+        if target is None:
+            _fail(idx, f"reversalOf references unknown id {target_id}")
+            drop_ids.add(entry["id"])
+            continue
+        if target.get("reversalOf") is not None:
+            _fail(idx, "reversal rows cannot themselves be reversed")
+            drop_ids.add(entry["id"])
+            continue
+        if target_id in reversed_targets:
+            _fail(idx, f"id {target_id} is already reversed")
+            drop_ids.add(entry["id"])
+            continue
+        reversed_targets.add(target_id)
+    return [e for _i, e in cleaned if e["id"] not in drop_ids] if not strict else [e for _i, e in cleaned]
 
 
 def _sanitize_portfolio_settings(raw_settings: object) -> dict:
@@ -1446,17 +1716,18 @@ def _read_portfolio_locked() -> dict:
         return base
     p = data.get("portfolio")
     if isinstance(p, dict) and not validate_portfolio_document(p):
-        base["portfolio"] = p
+        base["portfolio"] = _sanitize_portfolio_document(p)
     base["version"] = int(data["version"]) if isinstance(data.get("version"), int) else 1
     base["updatedAt"] = data.get("updatedAt")
     base["history"] = _sanitize_portfolio_history(data.get("history"))
+    base["transactions"] = _sanitize_portfolio_transactions(data.get("transactions"))
     base["quoteCache"] = _sanitize_quote_cache(data.get("quoteCache"))
     base["settings"] = _sanitize_portfolio_settings(data.get("settings"))
     return base
 
 
 def _write_portfolio_locked(payload: dict) -> None:
-    encoded = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")  # compact write (4MiB cap strategy)
     tmp_file = PORTFOLIO_FILE.with_suffix(".tmp")
     tmp_file.write_bytes(encoded)
     os.replace(tmp_file, PORTFOLIO_FILE)
@@ -1469,7 +1740,8 @@ def load_portfolio_ledger() -> dict:
 
 
 def save_portfolio_ledger(raw_body: bytes) -> dict:
-    if len(raw_body) > 512 * 1024:
+    # Portfolio cap raised 512KB -> 4MiB jointly with drain floor 8MiB + compact write (D-10 append-only; state cap untouched).
+    if len(raw_body) > 4 * 1024 * 1024:
         raise UpstreamError(400, "portfolio payload too large")
     try:
         payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
@@ -1488,8 +1760,9 @@ def save_portfolio_ledger(raw_body: bytes) -> dict:
         next_data = {
             "version": existing["version"] + 1,
             "updatedAt": datetime.now(timezone.utc).isoformat(),
-            "portfolio": portfolio,
+            "portfolio": _sanitize_portfolio_document(portfolio),
             "history": _sanitize_portfolio_history(payload.get("history", existing["history"])),
+            "transactions": _sanitize_portfolio_transactions(payload.get("transactions", existing["transactions"]), strict=True),
             "quoteCache": _sanitize_quote_cache(payload.get("quoteCache"), existing["quoteCache"]),
             "settings": _sanitize_portfolio_settings(payload.get("settings", existing["settings"])),
         }
@@ -2003,6 +2276,134 @@ def probe_quantglass_health() -> dict:
     }
 
 
+def collect_quantglass_forecast_summary(
+    symbol: str, *, horizon: int = 30, timeout: float = 20.0
+) -> dict | None:
+    """Collect QuantGlass terminal-horizon quantiles for the gatekeeper.
+
+    Returns ``None`` immediately when the gateway is offline (never waits,
+    never substitutes a local simulation).  On success, reads the SSE
+    stream until ``stream_complete``/EOF/timeout and returns
+    ``{symbol, horizon, models, entrySignal}`` with finite-only
+    ``{p10,p25,p50,p75,p90,steps}`` per model, else ``None``.
+    """
+    try:
+        health = probe_quantglass_health()
+    except Exception:
+        return None
+    if not isinstance(health, dict) or not health.get("online"):
+        return None
+
+    conn: http.client.HTTPConnection | None = None
+    try:
+        ysym = resolve_yahoo(symbol)
+    except Exception:
+        ysym = symbol
+    models_summary: dict[str, dict] = {}
+    entry_signal: Any = None
+    current_event = ""
+    current_data: list[str] = []
+    try:
+        gw_host, gw_port, is_https = _parse_url_host_port(QUANTGLASS_URL)
+        conn_cls = http.client.HTTPSConnection if is_https else http.client.HTTPConnection
+        conn = conn_cls(gw_host, gw_port, timeout=1.5)
+        conn.connect()
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        upstream_qs = urllib.parse.urlencode(
+            {
+                "symbol": ysym,
+                "timeframe": "1d",
+                "horizon": str(horizon),
+                "model_ids": ",".join(QUANTGLASS_MODELS),
+                "live": "true",
+            }
+        )
+        conn.request(
+            "GET",
+            f"/api/forecast/stream?{upstream_qs}",
+            headers={
+                "Accept": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None
+
+        def _consume_event(event_name: str, data_lines: list[str]) -> bool:
+            nonlocal entry_signal
+            if event_name == "stream_complete":
+                return True
+            payload_text = "\n".join(data_lines).strip()
+            if not payload_text:
+                return False
+            try:
+                data = json.loads(payload_text)
+            except (ValueError, TypeError):
+                return False
+            if not isinstance(data, dict):
+                return False
+            if event_name == "entry_signal":
+                entry_signal = data
+                return False
+            if event_name == "model_forecast":
+                pred = data.get("prediction") if isinstance(data.get("prediction"), dict) else data
+                mid = data.get("model_id") or pred.get("model_id")
+                quantiles = pred.get("quantiles") if isinstance(pred, dict) else None
+                if mid and isinstance(quantiles, list) and quantiles:
+                    term = quantiles[-1]
+                    if isinstance(term, dict):
+                        p50 = term.get("q50")
+                        if isinstance(p50, (int, float)) and not isinstance(p50, bool) and math.isfinite(p50):
+                            summary: dict[str, Any] = {"steps": len(quantiles)}
+                            for out_key, in_key in (
+                                ("p10", "q10"), ("p25", "q25"), ("p50", "q50"),
+                                ("p75", "q75"), ("p90", "q90"),
+                            ):
+                                val = term.get(in_key)
+                                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+                                    summary[out_key] = float(val)
+                            models_summary[str(mid)] = summary
+                return False
+            return False
+
+        while True:
+            raw_line = resp.readline()
+            if not raw_line:
+                break
+            line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+            if line == "":
+                if current_event or current_data:
+                    done = _consume_event(current_event, current_data)
+                    current_event, current_data = "", []
+                    if done:
+                        break
+                continue
+            if line.startswith("event:"):
+                current_event = line[len("event:"):].strip()
+            elif line.startswith("data:"):
+                current_data.append(line[len("data:"):].strip())
+        if current_event or current_data:
+            _consume_event(current_event, current_data)
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            with contextlib.suppress(Exception):
+                conn.close()
+
+    if not models_summary:
+        return None
+    return {
+        "symbol": ysym,
+        "horizon": horizon,
+        "models": models_summary,
+        "entrySignal": entry_signal,
+    }
+
+
 def start_quantglass_services() -> dict:
     global _qg_start_ts
     health = probe_quantglass_health()
@@ -2444,14 +2845,101 @@ def _extract_yahoo_float(val) -> float | None:
     return None
 
 
-def _fetch_yahoo_fundamentals_via_crumb(ysym: str) -> dict[str, float] | None:
+def _extract_yahoo_signed_float(val) -> float | None:
+    """Extract a finite Yahoo numeric value, preserving zero and negative values (e.g. FCF, margins)."""
+    if isinstance(val, dict):
+        val = val.get("raw")
+    try:
+        fv = float(val)
+        if math.isfinite(fv):
+            return round(fv, 4)
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+_EXTRA_POSITIVE_FUNDAMENTAL_KEYS: tuple[str, ...] = (
+    "currentPrice",
+    "marketCap",
+    "enterpriseValue",
+    "sharesOutstanding",
+    "beta",
+    "totalRevenue",
+    "totalCash",
+    "totalDebt",
+)
+_EXTRA_SIGNED_FUNDAMENTAL_KEYS: tuple[str, ...] = (
+    "freeCashflow",
+    "operatingCashflow",
+    "revenueGrowth",
+    "earningsGrowth",
+    "grossMargins",
+    "operatingMargins",
+    "profitMargins",
+    "returnOnEquity",
+    "payoutRatio",
+    "dividendYield",
+    "earningsGrowth0y",
+    "earningsGrowth1y",
+)
+_EXTRA_FUNDAMENTAL_KEYS: tuple[str, ...] = (
+    _EXTRA_POSITIVE_FUNDAMENTAL_KEYS + _EXTRA_SIGNED_FUNDAMENTAL_KEYS
+)
+
+
+def _normalize_dividend_yield(
+    raw_dy: float | None,
+    trailing_dy: float | None = None,
+    div_rate: float | None = None,
+    price: float | None = None,
+) -> float | None:
+    """Normalise Yahoo dividend yield to a decimal ratio in [0, 0.25].
+
+    Guards against yfinance returning percentage points (e.g. 3.27 instead of
+    0.0327) by cross-checking trailingAnnualDividendYield and dividendRate/price.
+    """
+    tdy_ok = trailing_dy is not None and math.isfinite(trailing_dy) and 0.0 <= trailing_dy <= 0.25
+    rate_ratio: float | None = None
+    if (
+        div_rate is not None
+        and price is not None
+        and math.isfinite(div_rate)
+        and math.isfinite(price)
+        and div_rate > 0.0
+        and price > 0.0
+    ):
+        cand = div_rate / price
+        if 0.0 < cand <= 0.25:
+            rate_ratio = cand
+
+    if raw_dy is not None and math.isfinite(raw_dy) and raw_dy >= 0.0:
+        if raw_dy > 0.25:
+            if rate_ratio is not None:
+                return round(rate_ratio, 4)
+            if tdy_ok:
+                return round(float(trailing_dy), 4)
+            if raw_dy <= 25.0:
+                return round(raw_dy / 100.0, 4)
+            return None
+        if tdy_ok and trailing_dy > 0.0 and raw_dy > trailing_dy * 20.0:
+            return round(float(trailing_dy), 4)
+        return round(raw_dy, 4)
+
+    if rate_ratio is not None:
+        return round(rate_ratio, 4)
+    if tdy_ok:
+        return round(float(trailing_dy), 4)
+    return None
+
+
+def _fetch_yahoo_fundamentals_via_crumb(ysym: str) -> dict[str, Any] | None:
     for attempt in range(2):
         try:
             opener, crumb = _get_yahoo_crumb_opener(force_refresh=(attempt > 0))
             url = (
                 f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/"
                 f"{urllib.parse.quote(ysym, safe='')}?"
-                f"{urllib.parse.urlencode({'modules': 'summaryDetail,defaultKeyStatistics,financialData', 'crumb': crumb})}"
+                f"{urllib.parse.urlencode({'modules': 'summaryDetail,defaultKeyStatistics,financialData,assetProfile,earningsTrend', 'crumb': crumb})}"
             )
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
             with opener.open(req, timeout=6.0) as resp:
@@ -2462,7 +2950,10 @@ def _fetch_yahoo_fundamentals_via_crumb(ysym: str) -> dict[str, float] | None:
             r0 = res_list[0]
             sd = r0.get("summaryDetail") or {}
             ks = r0.get("defaultKeyStatistics") or {}
-            parsed: dict[str, float] = {}
+            fd = r0.get("financialData") or {}
+            ap = r0.get("assetProfile") or {}
+            et_list = ((r0.get("earningsTrend") or {}).get("trend")) or []
+            parsed: dict[str, Any] = {}
             for key, val in (
                 ("trailingPE", sd.get("trailingPE")),
                 ("forwardPE", sd.get("forwardPE") or ks.get("forwardPE")),
@@ -2470,10 +2961,60 @@ def _fetch_yahoo_fundamentals_via_crumb(ysym: str) -> dict[str, float] | None:
                 ("forwardEps", ks.get("forwardEps")),
                 ("priceToBook", ks.get("priceToBook") or sd.get("priceToBook")),
                 ("bookValue", ks.get("bookValue")),
+                ("currentPrice", fd.get("currentPrice")),
+                ("marketCap", sd.get("marketCap")),
+                ("enterpriseValue", ks.get("enterpriseValue")),
+                ("sharesOutstanding", ks.get("sharesOutstanding")),
+                ("beta", sd.get("beta") or ks.get("beta")),
+                ("totalRevenue", fd.get("totalRevenue")),
+                ("totalCash", fd.get("totalCash")),
+                ("totalDebt", fd.get("totalDebt")),
             ):
                 fv = _extract_yahoo_float(val)
                 if fv is not None:
                     parsed[key] = fv
+            for key in _EXTRA_SIGNED_FUNDAMENTAL_KEYS:
+                fv = _extract_yahoo_signed_float(fd.get(key))
+                if fv is not None:
+                    parsed[key] = fv
+            payout_fv = _extract_yahoo_signed_float(sd.get("payoutRatio"))
+            if payout_fv is not None:
+                parsed["payoutRatio"] = payout_fv
+            dy_norm = _normalize_dividend_yield(
+                _extract_yahoo_signed_float(sd.get("dividendYield")),
+                trailing_dy=_extract_yahoo_signed_float(sd.get("trailingAnnualDividendYield")),
+                div_rate=_extract_yahoo_float(sd.get("dividendRate") or sd.get("trailingAnnualDividendRate")),
+                price=parsed.get("currentPrice"),
+            )
+            if dy_norm is not None:
+                parsed["dividendYield"] = dy_norm
+            for item in et_list:
+                if not isinstance(item, dict):
+                    continue
+                period = item.get("period")
+                if period == "0y":
+                    gv = _extract_yahoo_signed_float((item.get("growth") or {}).get("raw"))
+                    if gv is not None:
+                        parsed["earningsGrowth0y"] = gv
+                elif period == "+1y":
+                    gv = _extract_yahoo_signed_float((item.get("growth") or {}).get("raw"))
+                    if gv is not None:
+                        parsed["earningsGrowth1y"] = gv
+            sector = str(ap.get("sector") or "").strip()
+            industry = str(ap.get("industry") or "").strip()
+            if sector:
+                parsed["sector"] = sector
+            if industry:
+                parsed["industry"] = industry
+            quote_ccy = str(sd.get("currency") or "").strip()
+            fin_ccy = str(fd.get("financialCurrency") or "").strip()
+            currency = fin_ccy or quote_ccy
+            if currency:
+                parsed["currency"] = currency
+            if quote_ccy:
+                parsed["quoteCurrency"] = quote_ccy
+            if fin_ccy:
+                parsed["financialCurrency"] = fin_ccy
             if parsed:
                 return parsed
             return None
@@ -2488,10 +3029,14 @@ def _fetch_yahoo_fundamentals_via_crumb(ysym: str) -> dict[str, float] | None:
     return None
 
 
-def _fetch_yahoo_fundamentals_via_venv_yfinance(ysym: str) -> dict[str, float] | None:
+def _fetch_yahoo_fundamentals_via_venv_yfinance(ysym: str) -> dict[str, Any] | None:
     py_exe = _venv_python(PRICE_PREDICTION_ROOT, ".venv-gateway")
     if not py_exe.is_file():
         return None
+    pos_keys = (
+        "trailingPE", "forwardPE", "trailingEps", "forwardEps",
+        "priceToBook", "bookValue",
+    ) + _EXTRA_POSITIVE_FUNDAMENTAL_KEYS
     code = (
         "import json, math, os, shutil, sys, tempfile\n"
         "try:\n"
@@ -2507,13 +3052,42 @@ def _fetch_yahoo_fundamentals_via_venv_yfinance(ysym: str) -> dict[str, float] |
         "import yfinance as yf\n"
         "info = yf.Ticker(sys.argv[1]).info or {}\n"
         "out = {}\n"
-        "for k in ('trailingPE', 'forwardPE', 'trailingEps', 'forwardEps', 'priceToBook', 'bookValue'):\n"
+        f"for k in {pos_keys!r}:\n"
         "    try:\n"
         "        v = float(info.get(k))\n"
         "        if math.isfinite(v) and v > 0:\n"
         "            out[k] = round(v, 4)\n"
         "    except Exception:\n"
         "        pass\n"
+        f"for k in {tuple(k for k in _EXTRA_SIGNED_FUNDAMENTAL_KEYS if k != 'dividendYield')!r}:\n"
+        "    try:\n"
+        "        v = float(info.get(k))\n"
+        "        if math.isfinite(v):\n"
+        "            out[k] = round(v, 4)\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "for k in ('dividendYield', 'trailingAnnualDividendYield', 'dividendRate', 'trailingAnnualDividendRate'):\n"
+        "    try:\n"
+        "        v = float(info.get(k))\n"
+        "        if math.isfinite(v):\n"
+        "            out['_raw_' + k] = v\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "cur = str(info.get('financialCurrency') or info.get('currency') or '').strip()\n"
+        "if cur:\n"
+        "    out['currency'] = cur\n"
+        "q_cur = str(info.get('currency') or '').strip()\n"
+        "if q_cur:\n"
+        "    out['quoteCurrency'] = q_cur\n"
+        "f_cur = str(info.get('financialCurrency') or '').strip()\n"
+        "if f_cur:\n"
+        "    out['financialCurrency'] = f_cur\n"
+        "sec = str(info.get('sector') or '').strip()\n"
+        "if sec:\n"
+        "    out['sector'] = sec\n"
+        "ind = str(info.get('industry') or '').strip()\n"
+        "if ind:\n"
+        "    out['industry'] = ind\n"
         "print(json.dumps(out))\n"
     )
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
@@ -2529,52 +3103,62 @@ def _fetch_yahoo_fundamentals_via_venv_yfinance(ysym: str) -> dict[str, float] |
             return None
         out = json.loads((proc.stdout or "").strip() or "{}")
         if isinstance(out, dict) and out:
+            dy_norm = _normalize_dividend_yield(
+                out.pop("_raw_dividendYield", None),
+                trailing_dy=out.pop("_raw_trailingAnnualDividendYield", None),
+                div_rate=out.pop("_raw_dividendRate", None) or out.pop("_raw_trailingAnnualDividendRate", None),
+                price=out.get("currentPrice"),
+            )
+            for k in list(out.keys()):
+                if k.startswith("_raw_"):
+                    out.pop(k, None)
+            if dy_norm is not None:
+                out["dividendYield"] = dy_norm
             return out
     except Exception:
         return None
     return None
 
 
+def _build_fundamentals_response(
+    symbol: str, ysym: str, data: dict[str, Any] | None, source: str
+) -> dict[str, Any]:
+    d = data or {}
+    payload: dict[str, Any] = {
+        "ok": True,
+        "available": bool(data),
+        "symbol": symbol,
+        "yahooSymbol": ysym,
+        "trailingPE": d.get("trailingPE"),
+        "forwardPE": d.get("forwardPE"),
+        "trailingEps": d.get("trailingEps"),
+        "forwardEps": d.get("forwardEps"),
+        "priceToBook": d.get("priceToBook"),
+        "bookValue": d.get("bookValue"),
+        "currency": d.get("currency"),
+        "quoteCurrency": d.get("quoteCurrency"),
+        "financialCurrency": d.get("financialCurrency"),
+        "sector": d.get("sector"),
+        "industry": d.get("industry"),
+        "source": source,
+        "isFallback": source == "yfinance_fallback",
+        "isStaleCache": source == "stale_cache",
+    }
+    for key in _EXTRA_FUNDAMENTAL_KEYS:
+        payload[key] = d.get(key)
+    return payload
+
+
 def fetch_fundamentals(symbol: str) -> dict:
     ysym = resolve_yahoo(symbol)
     sym = ysym.strip().upper()
     if _is_non_analyst_symbol(sym):
-        return {
-            "ok": True,
-            "available": False,
-            "symbol": symbol,
-            "yahooSymbol": ysym,
-            "trailingPE": None,
-            "forwardPE": None,
-            "trailingEps": None,
-            "forwardEps": None,
-            "priceToBook": None,
-            "bookValue": None,
-            "source": "none",
-            "isFallback": False,
-            "isStaleCache": False,
-        }
+        return _build_fundamentals_response(symbol, ysym, None, "none")
     now = time.monotonic()
     with _fundamentals_lock:
         hit = _fundamentals_cache.get(sym)
         if hit and (now - hit[0]) < hit[1]:
-            cached_data = hit[2]
-            src = hit[3]
-            return {
-                "ok": True,
-                "available": bool(cached_data),
-                "symbol": symbol,
-                "yahooSymbol": ysym,
-                "trailingPE": cached_data.get("trailingPE") if cached_data else None,
-                "forwardPE": cached_data.get("forwardPE") if cached_data else None,
-                "trailingEps": cached_data.get("trailingEps") if cached_data else None,
-                "forwardEps": cached_data.get("forwardEps") if cached_data else None,
-                "priceToBook": cached_data.get("priceToBook") if cached_data else None,
-                "bookValue": cached_data.get("bookValue") if cached_data else None,
-                "source": src,
-                "isFallback": src == "yfinance_fallback",
-                "isStaleCache": src == "stale_cache",
-            }
+            return _build_fundamentals_response(symbol, ysym, hit[2], hit[3])
 
     source = "yahoo_crumb"
     result = _fetch_yahoo_fundamentals_via_crumb(sym)
@@ -2591,21 +3175,7 @@ def fetch_fundamentals(symbol: str) -> dict:
         else:
             _fundamentals_cache[sym] = (time.monotonic(), ttl, result, source)
 
-    return {
-        "ok": True,
-        "available": bool(result),
-        "symbol": symbol,
-        "yahooSymbol": ysym,
-        "trailingPE": result.get("trailingPE") if result else None,
-        "forwardPE": result.get("forwardPE") if result else None,
-        "trailingEps": result.get("trailingEps") if result else None,
-        "forwardEps": result.get("forwardEps") if result else None,
-        "priceToBook": result.get("priceToBook") if result else None,
-        "bookValue": result.get("bookValue") if result else None,
-        "source": source,
-        "isFallback": source == "yfinance_fallback",
-        "isStaleCache": source == "stale_cache",
-    }
+    return _build_fundamentals_response(symbol, ysym, result, source)
 
 
 def compute_fib_entry_local(
@@ -3033,7 +3603,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not raw_len:
             return b""
         try:
-            length = max(0, min(1024 * 1024, int(raw_len)))
+            length = max(0, min(8 * 1024 * 1024, int(raw_len)))  # drain floor 8MiB > 4MiB portfolio cap
         except ValueError:
             return b""
         return self.rfile.read(length) if length > 0 else b""
@@ -3151,10 +3721,20 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, add_watchlist_item(body))
             if parsed.path == "/api/portfolio":
                 return self._json(200, save_portfolio_ledger(body))
+            if parsed.path == "/api/portfolio/gatekeeper/review":
+                return self._handle_portfolio_gatekeeper_review(body)
+            if parsed.path == "/api/portfolio/gatekeeper/review/stream":
+                return self._handle_portfolio_gatekeeper_review_stream(body)
             if parsed.path == "/api/portfolio/quotes":
                 return self._json(200, fetch_portfolio_market_snapshot(body))
             if parsed.path == "/api/watchlist/news/translate":
                 return self._handle_watchlist_news_translate(body)
+            if parsed.path == "/api/watchlist/financials/summary":
+                return self._handle_watchlist_financials_summary(body)
+            if parsed.path == "/api/watchlist/financials/test-connection":
+                return self._handle_watchlist_financials_test_connection(body)
+            if parsed.path == "/api/watchlist/financials/models":
+                return self._handle_watchlist_financials_models(body)
             if parsed.path == "/api/qg/start":
                 return self._json(200, start_quantglass_services())
             if parsed.path == "/api/shutdown":
@@ -3263,6 +3843,295 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(400, {"ok": False, "error": "text too long (max 4000 chars)"})
 
         result = translate_article_summary(article_id, text, source_lang=source_lang)
+        return self._json(200, result)
+
+    @staticmethod
+    def _financials_llm_fields(payload):
+        """Extract LLM fields from a flat or nested ``llm`` payload (never logged)."""
+        nested = payload.get("llm") if isinstance(payload.get("llm"), dict) else {}
+        base_url = str(
+            payload.get("baseUrl") or nested.get("baseUrl")
+            or nested.get("base_url") or ""
+        ).strip()
+        model = str(
+            payload.get("model") or nested.get("model") or ""
+        ).strip()
+        secret = str(
+            payload.get("apiKey") or payload.get("api_key")
+            or nested.get("apiKey") or nested.get("api_key") or ""
+        )
+        return base_url, model, secret
+
+    @staticmethod
+    def _financials_bool(value):
+        if isinstance(value, bool):
+            return value
+        return str(value or "").strip().lower() in ("1", "true", "yes")
+
+    def _handle_watchlist_financials_summary(self, body: bytes):
+        """Handle POST /api/watchlist/financials/summary"""
+        if len(body) > 32 * 1024:
+            return self._json(400, {"ok": False, "error": "request body too large (max 32 KB)"})
+
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+        except Exception:
+            return self._json(400, {"ok": False, "error": "invalid JSON"})
+
+        if not isinstance(payload, dict):
+            return self._json(400, {"ok": False, "error": "invalid payload"})
+
+        symbol = unicodedata.normalize("NFKC", str(payload.get("symbol") or "")).strip()
+        if not symbol or not SYMBOL_RE.match(symbol):
+            return self._json(400, {"ok": False, "error": "invalid symbol"})
+
+        base_url, model, secret = self._financials_llm_fields(payload)
+        if not secret:
+            return self._json(400, {"ok": False, "code": "missing_api_key", "error": "API key required"})
+        if not model:
+            return self._json(400, {"ok": False, "code": "missing_model", "error": "model required"})
+
+        lang = str(payload.get("lang") or payload.get("locale") or "zh-Hant").strip() or "zh-Hant"
+        force_refresh = self._financials_bool(payload.get("forceRefresh"))
+
+        fundamentals = fetch_fundamentals(symbol)
+        result = build_watchlist_financials_summary(
+            symbol,
+            fundamentals,
+            lang=lang,
+            force_refresh=force_refresh,
+            base_url=base_url,
+            model=model,
+            api_key=secret,
+        )
+
+        if result.get("ok") or result.get("stale"):
+            return self._json(200, result)
+        status_code = result.get("statusCode")
+        if status_code == 400:
+            http_status = 400
+        elif status_code in (401, 403, 404, 429, 502, 503, 504):
+            http_status = int(status_code)
+        else:
+            http_status = 502
+        return self._json(http_status, result)
+
+    def _parse_gatekeeper_review_request(self, body: bytes):
+        """Parse and validate POST /api/portfolio/gatekeeper/review(|/stream) payload."""
+        if len(body) > 64 * 1024:
+            return None, (400, {"ok": False, "error": "request body too large (max 64 KB)", "source": "error"})
+
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+        except Exception:
+            return None, (400, {"ok": False, "error": "invalid JSON", "source": "error"})
+
+        if not isinstance(payload, dict):
+            return None, (400, {"ok": False, "error": "invalid payload", "source": "error"})
+
+        scope = str(payload.get("scope") or "instrument").strip().lower()
+        if scope not in ("instrument", "all"):
+            return None, (400, {"ok": False, "error": "invalid scope", "source": "error"})
+
+        market = unicodedata.normalize("NFKC", str(payload.get("market") or "")).strip().upper()
+        symbol = unicodedata.normalize("NFKC", str(payload.get("symbol") or "")).strip().upper()
+        if scope == "instrument":
+            if market not in VALID_PORTFOLIO_MARKETS:
+                return None, (400, {"ok": False, "error": "invalid market", "source": "error"})
+            if not symbol or not SYMBOL_RE.match(symbol):
+                return None, (400, {"ok": False, "error": "invalid symbol", "source": "error"})
+
+        raw_focus = payload.get("focusTxId")
+        if raw_focus is None:
+            focus_tx_id = None
+        elif isinstance(raw_focus, str) and raw_focus.strip() and len(raw_focus.strip()) <= 64:
+            focus_tx_id = raw_focus.strip()
+        else:
+            return None, (400, {"ok": False, "error": "invalid focusTxId", "source": "error"})
+
+        lang = str(payload.get("lang") or payload.get("locale") or "zh-Hant").strip() or "zh-Hant"
+        force_refresh = self._financials_bool(payload.get("forceRefresh"))
+        if scope == "all" and focus_tx_id is not None:
+            return None, (400, {"ok": False, "error": "focusTxId is not supported in all scope", "source": "error"})
+
+        base_url, model, secret = self._financials_llm_fields(payload)
+        if not secret:
+            return None, (400, {"ok": False, "code": "missing_api_key", "error": "API key required", "source": "error"})
+        if not model:
+            return None, (400, {"ok": False, "code": "missing_model", "error": "model required", "source": "error"})
+
+        demo_ledger = payload.get("demoLedger")
+        is_demo_ledger = isinstance(demo_ledger, dict)
+        ledger = demo_ledger if is_demo_ledger else load_portfolio_ledger()
+
+        return {
+            "scope": scope,
+            "market": market,
+            "symbol": symbol,
+            "focus_tx_id": focus_tx_id,
+            "lang": lang,
+            "force_refresh": force_refresh,
+            "base_url": base_url,
+            "model": model,
+            "secret": secret,
+            "is_demo_ledger": is_demo_ledger,
+            "ledger": ledger,
+        }, None
+
+    def _run_gatekeeper_review_job(self, req: dict, on_progress=None) -> dict:
+        if req["scope"] == "all":
+            watchlist_items: list[dict] = []
+            if not req.get("is_demo_ledger"):
+                wl_payload = load_watchlist()
+                if isinstance(wl_payload, dict) and isinstance(wl_payload.get("items"), list):
+                    watchlist_items = wl_payload["items"]
+            return run_discipline_gatekeeper_all(
+                req["ledger"],
+                watchlist=watchlist_items,
+                lang=req["lang"],
+                force_refresh=req["force_refresh"],
+                base_url=req["base_url"],
+                model=req["model"],
+                api_key=req["secret"],
+                chart_fetcher=lambda sym: build_chart(sym, "1d", "5y"),
+                fib_fetcher=lambda sym, target_price=None: build_fib_entry(sym, target_price=target_price),
+                macro_fetcher=build_macro_snapshot,
+                fundamentals_fetcher=fetch_fundamentals,
+                financials_cache_getter=get_cached_financials_summary,
+                is_demo=req["is_demo_ledger"],
+                on_progress=on_progress,
+            )
+        return run_discipline_gatekeeper(
+            req["market"],
+            req["symbol"],
+            req["ledger"],
+            focus_tx_id=req["focus_tx_id"],
+            lang=req["lang"],
+            force_refresh=req["force_refresh"],
+            base_url=req["base_url"],
+            model=req["model"],
+            api_key=req["secret"],
+            chart_fetcher=lambda sym: build_chart(sym, "1d", "5y"),
+            fib_fetcher=lambda sym, target_price=None: build_fib_entry(sym, target_price=target_price),
+            macro_fetcher=build_macro_snapshot,
+            fundamentals_fetcher=fetch_fundamentals,
+            margin_fetcher=fetch_margin_balance,
+            financials_cache_getter=get_cached_financials_summary,
+            is_demo=req["is_demo_ledger"],
+            on_progress=on_progress,
+        )
+
+    def _handle_portfolio_gatekeeper_review(self, body: bytes):
+        """Handle POST /api/portfolio/gatekeeper/review (in-memory only, D-15)."""
+        req, err = self._parse_gatekeeper_review_request(body)
+        if err is not None:
+            return self._json(err[0], err[1])
+
+        result = self._run_gatekeeper_review_job(req)
+
+        if result.get("ok") is True:
+            return self._json(200, result)
+        status_code = result.get("statusCode")
+        if status_code == 400:
+            http_status = 400
+        elif status_code in (401, 403, 404, 429, 502, 503, 504):
+            http_status = int(status_code)
+        else:
+            http_status = 502
+        return self._json(http_status, result)
+
+    def _handle_portfolio_gatekeeper_review_stream(self, body: bytes):
+        """Handle POST /api/portfolio/gatekeeper/review/stream with SSE progress."""
+        req, err = self._parse_gatekeeper_review_request(body)
+        if err is not None:
+            return self._json(err[0], err[1])
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        event_q: queue.Queue = queue.Queue()
+        started = time.monotonic()
+
+        def _worker():
+            try:
+                res = self._run_gatekeeper_review_job(
+                    req,
+                    on_progress=lambda ev: event_q.put(("progress", dict(ev) if isinstance(ev, dict) else {"message": str(ev)})),
+                )
+            except Exception as exc:
+                res = {
+                    "ok": False,
+                    "statusCode": 502,
+                    "error": f"Gatekeeper review failed: {type(exc).__name__}",
+                    "source": "error",
+                }
+            event_q.put(("result", res))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+        try:
+            while True:
+                try:
+                    kind, payload = event_q.get(timeout=2.0)
+                except queue.Empty:
+                    hb = {"elapsedSec": round(time.monotonic() - started, 1)}
+                    frame = f"event: heartbeat\ndata: {json.dumps(hb, ensure_ascii=False)}\n\n".encode("utf-8")
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+                    continue
+
+                if kind == "progress":
+                    ev_obj = dict(payload) if isinstance(payload, dict) else {"message": str(payload)}
+                    ev_obj["elapsedSec"] = round(time.monotonic() - started, 1)
+                    frame = f"event: progress\ndata: {json.dumps(ev_obj, ensure_ascii=False)}\n\n".encode("utf-8")
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+                elif kind == "result":
+                    frame = f"event: result\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+                    break
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+
+    def _handle_watchlist_financials_test_connection(self, body: bytes):
+        """Handle POST /api/watchlist/financials/test-connection"""
+        if len(body) > 16 * 1024:
+            return self._json(400, {"ok": False, "error": "request body too large (max 16 KB)"})
+
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+        except Exception:
+            return self._json(400, {"ok": False, "error": "invalid JSON"})
+
+        if not isinstance(payload, dict):
+            return self._json(400, {"ok": False, "error": "invalid payload"})
+
+        base_url, model, secret = self._financials_llm_fields(payload)
+        result = test_llm_connection(base_url, model, secret)
+        return self._json(200, result)
+
+    def _handle_watchlist_financials_models(self, body: bytes):
+        """Handle POST /api/watchlist/financials/models"""
+        if len(body) > 16 * 1024:
+            return self._json(400, {"ok": False, "error": "request body too large (max 16 KB)"})
+
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+        except Exception:
+            return self._json(400, {"ok": False, "error": "invalid JSON"})
+
+        if not isinstance(payload, dict):
+            return self._json(400, {"ok": False, "error": "invalid payload"})
+
+        base_url, model, secret = self._financials_llm_fields(payload)
+        result = list_llm_models(base_url, secret)
         return self._json(200, result)
 
     def do_GET(self):

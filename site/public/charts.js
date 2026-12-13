@@ -79,6 +79,7 @@
       macdDown: get('--macd-down') || 'rgba(242, 54, 69, 0.85)',
       macdDownFade: get('--macd-down-fade') || 'rgba(242, 54, 69, 0.40)',
       fontMono: get('--font-mono'),
+      isWhite: document.documentElement.getAttribute('data-theme') === 'white',
       isHollowUp: document.documentElement.getAttribute('data-kfill') === 'hollow'
     };
   }
@@ -179,7 +180,7 @@
           background: { type: global.LightweightCharts.ColorType.Solid, color: t.canvasBg },
           textColor: t.textMuted,
           fontFamily: t.fontMono,
-          fontSize: 10,
+          fontSize: document.documentElement.getAttribute('data-fontsize') === 'large' ? 11.5 : 10,
           attributionLogo: true,
           panes: {
             enableResize: true,
@@ -1191,7 +1192,7 @@
           if (pe.targetPe > 0) {
             this.peTargetLine = this.peSeries.createPriceLine({
               price: pe.targetPe,
-              color: '#ffd54f',
+              color: t.vwap,
               lineWidth: 1,
               lineStyle: global.LightweightCharts.LineStyle.Dashed,
               axisLabelVisible: true,
@@ -1224,7 +1225,7 @@
           if (pb.targetPb > 0) {
             this.pbTargetLine = this.pbSeries.createPriceLine({
               price: pb.targetPb,
-              color: '#ffd54f',
+              color: t.vwap,
               lineWidth: 1,
               lineStyle: global.LightweightCharts.LineStyle.Dashed,
               axisLabelVisible: true,
@@ -1283,6 +1284,7 @@
           background: { type: global.LightweightCharts.ColorType.Solid, color: t.canvasBg },
           textColor: t.textMuted,
           fontFamily: t.fontMono,
+          fontSize: document.documentElement.getAttribute('data-fontsize') === 'large' ? 11.5 : 10,
           panes: {
             separatorColor: t.borderStrong,
             separatorHoverColor: t.accent
@@ -1945,8 +1947,8 @@
             const rawX = ts.logicalToCoordinate(lv.createdIndex);
             const x1 = rawX === null ? 0 : Math.max(0, Math.min(plotW - 10, rawX));
             const col = lv.cls === 'smart'
-              ? (lv.isBull ? '#00ffbb' : '#ff3b30')
-              : (lv.isBull ? '#9ca3af' : '#6b7280');
+              ? (lv.isBull ? (t.isWhite ? '#047857' : '#00ffbb') : (t.isWhite ? '#b91c1c' : '#ff3b30'))
+              : (lv.isBull ? (t.isWhite ? '#6b7280' : '#9ca3af') : (t.isWhite ? '#4b5563' : '#6b7280'));
             const op = lv.cls === 'smart' ? '0.78' : '0.45';
             parts.push(`<line x1="${x1.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(plotW - 2).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="${lv.cls === 'smart' ? 1.4 : 1.0}" stroke-dasharray="4,2" stroke-opacity="${op}" />`);
           });
@@ -1959,8 +1961,8 @@
             const y = this.candleSeries.priceToCoordinate(b.price);
             if (x === null || y === null || y < 2 || y > pane0H - 2) return;
             const col = b.cls === 'smart'
-              ? (b.isBull ? '#00ffbb' : '#ff3b30')
-              : (b.isBull ? '#9ca3af' : '#6b7280');
+              ? (b.isBull ? (t.isWhite ? '#047857' : '#00ffbb') : (t.isWhite ? '#b91c1c' : '#ff3b30'))
+              : (b.isBull ? (t.isWhite ? '#6b7280' : '#9ca3af') : (t.isWhite ? '#4b5563' : '#6b7280'));
             const r = Math.max(3.5, Math.min(12, 2 + b.z * 1.4));
             const op = Math.min(0.85, 0.25 + b.z * 0.1).toFixed(2);
             parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="${col}" fill-opacity="${op}" stroke="${col}" stroke-width="1" />`);
@@ -1975,7 +1977,7 @@
           parts.push(`<rect x="${bx}" y="${by}" width="${boxW}" height="${boxH}" fill="${t.headBg}" fill-opacity="0.88" stroke="${t.borderStrong}" stroke-width="0.8" />`);
           const smartTxt = escHtml(_tr('charts.smartProfit', { win: formatVolume(summary.smartProfit), loss: formatVolume(summary.smartLoss) }, `Smart 盈 ${formatVolume(summary.smartProfit)} / 虧 ${formatVolume(summary.smartLoss)}`));
           const retailTxt = escHtml(_tr('charts.retailProfit', { win: formatVolume(summary.retailProfit), loss: formatVolume(summary.retailLoss) }, `Retail 盈 ${formatVolume(summary.retailProfit)} / 虧 ${formatVolume(summary.retailLoss)}`));
-          parts.push(`<text x="${bx + 6}" y="${by + 12}" fill="#00ffbb" font-family="${t.fontMono}" font-size="8.5" font-weight="600">${smartTxt}</text>`);
+          parts.push(`<text x="${bx + 6}" y="${by + 12}" fill="${t.isWhite ? '#047857' : '#00ffbb'}" font-family="${t.fontMono}" font-size="8.5" font-weight="600">${smartTxt}</text>`);
           parts.push(`<text x="${bx + 6}" y="${by + 27}" fill="${t.textSecondary}" font-family="${t.fontMono}" font-size="8.5">${retailTxt}</text>`);
         }
       }
@@ -2004,7 +2006,7 @@
             parts.push(`<polygon points="${x.toFixed(1)},${(yRaw - 4).toFixed(1)} ${(x - 3.5).toFixed(1)},${(yOff + pillH - 1).toFixed(1)} ${(x + 3.5).toFixed(1)},${(yOff + pillH - 1).toFixed(1)}" fill="${col}" />`);
           }
           parts.push(`<rect x="${px.toFixed(1)}" y="${yOff.toFixed(1)}" width="${pillW}" height="${pillH}" rx="2" fill="${col}" />`);
-          parts.push(`<text x="${(px + pillW / 2).toFixed(1)}" y="${(yOff + 9.5).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-family="${t.fontMono}" font-size="8.5" font-weight="700">${txt}</text>`);
+          parts.push(`<text x="${(px + pillW / 2).toFixed(1)}" y="${(yOff + 9.5).toFixed(1)}" text-anchor="middle" fill="${t.isWhite ? '#ffffff' : '#ffffff'}" font-family="${t.fontMono}" font-size="8.5" font-weight="700">${txt}</text>`);
         });
       }
 
@@ -2156,7 +2158,7 @@
               const py = tag.y - 6.5;
               const isMid = tag.key === 'P50';
               parts.push(`<rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pw}" height="13" rx="1.5" fill="${isMid ? tag.col : t.headBg}" fill-opacity="0.92" stroke="${tag.col}" stroke-width="0.9" />`);
-              parts.push(`<text x="${(px + pw / 2).toFixed(1)}" y="${(py + 9.5).toFixed(1)}" text-anchor="middle" fill="${isMid ? '#0b0f17' : t.textPrimary}" font-family="${t.fontMono}" font-size="8.5" font-weight="700">${label}</text>`);
+              parts.push(`<text x="${(px + pw / 2).toFixed(1)}" y="${(py + 9.5).toFixed(1)}" text-anchor="middle" fill="${isMid ? (t.isWhite ? '#141413' : '#0b0f17') : t.textPrimary}" font-family="${t.fontMono}" font-size="8.5" font-weight="700">${label}</text>`);
             });
           }
         }

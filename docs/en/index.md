@@ -2,13 +2,14 @@
 
 ![market-terminal Cross-Asset Decision Workstation](../assets/hero-banner.png)
 
-Zero-dependency **Python Stdlib Core × TradingView Lightweight Charts**｜Integrating **4-Model AI / Monte Carlo Forecasting**, **Multi-Market Portfolio Ledger & Rebalance**, **Watchlist Major News**, **4-Language UI**, and **Global Macro Monitoring** into a single local-first workstation.
+Zero-dependency **Python Stdlib Core × TradingView Lightweight Charts**｜Integrating **4-Model AI / Monte Carlo Forecasting**, **Watchlist Financials & 5Y Valuation (Reverse DCF)**, **4-Tab Multi-Market Portfolio & LLM Discipline Gatekeeper**, **Watchlist Major News**, **4-Language UI & 5 Themes**, and **Global Macro Monitoring** into a single local-first workstation.
 
 <p>
   <span class="mt-pill teal">Python 3.10+ Stdlib Zero-Dep</span>
   <span class="mt-pill">繁中 / EN / 日本語 / 简中</span>
   <span class="mt-pill amber">4-Model QuantGlass + Local MC</span>
   <span class="mt-pill">TW / TWO / US / JP Portfolio</span>
+  <span class="mt-pill">BYOK Financials &amp; Gatekeeper</span>
 </p>
 
 ![Latest Release Highlights: 4-Language UI, Watchlist News, Crosshair Sync & Time-Machine Heatmap](../assets/whats-new-banner.png)
@@ -26,7 +27,7 @@ Zero-dependency **Python Stdlib Core × TradingView Lightweight Charts**｜Integ
 
     ---
 
-    Synchronized Daily and Weekly/Monthly charts with vertical/horizontal crosshair sync, drawing rail, `MA / VMA / BB / VWAP / MACD / RSI`, plus `LIQ`, `SR/VP`, `SMV`, `PE ±SD`, and TW/US `Margin` balance calculus sub-charts.
+    Synchronized Daily and Weekly/Monthly charts with vertical/horizontal crosshair sync, drawing rail, `MA / VMA / BB / VWAP / MACD / RSI`, plus `LIQ`, `SR/VP`, `SMV`, `PE ±SD`, `PB ±SD`, and TW/US `Margin` balance calculus sub-charts across 5 themes (including Pure White) and Standard/Large font scaling.
 
     [:octicons-arrow-right-24: Charting & Indicators](../charting-and-indicators.md)
 
@@ -38,21 +39,21 @@ Zero-dependency **Python Stdlib Core × TradingView Lightweight Charts**｜Integ
 
     [:octicons-arrow-right-24: Forecast & Entry Engine](../forecast-engine.md)
 
--   :material-wallet-outline:{ .lg .middle } **4-Market Ledger & Time-Machine**
+-   :material-wallet-outline:{ .lg .middle } **4-Tab Portfolio, Transactions & Gatekeeper**
 
     ---
 
-    Unified TWD accounting across `TW`, `TWO`, `US`, and `JP` (100-share lot aware) with whole-share rebalance sizing, `A → B` snapshot replay, and an annual monthly heatmap (all demos recorded in Demo Mode).
+    Unified TWD accounting across `TW`, `TWO`, `US`, and `JP` (100-share lot aware) across 4 tabs (**Overview**, **Transactions Ledger** with safe reversal, **Snapshots Time-Machine**, and streaming **LLM Discipline Gatekeeper**).
 
     [:octicons-arrow-right-24: Portfolio & Rebalance](../portfolio-management.md)
 
--   :material-newspaper-variant-outline:{ .lg .middle } **Watchlist Major News & 4-Lang UI**
+-   :material-newspaper-variant-outline:{ .lg .middle } **Watchlist News & Financials Valuation**
 
     ---
 
-    Aggregates Yahoo Finance & Google News RSS with 48h deduplication, major event tags, keyless translation, and instant `繁體中文 / English / 日本語 / 简体中文` UI switching.
+    Aggregates Yahoo Finance & Google News RSS with 48h deduplication, plus 4-market filings (SEC EDGAR / MOPS / TDnet), **Reverse DCF**, **5-Year Expectation Model (`v3`)**, and BYOK LLM summaries.
 
-    [:octicons-arrow-right-24: Watchlist News](../watchlist-news.md)
+    [:octicons-arrow-right-24: Watchlist News](../watchlist-news.md) · [:octicons-arrow-right-24: Financials & Valuation](../watchlist-financials.md)
 
 </div>
 
@@ -97,10 +98,10 @@ Only **Python 3.10+** is required—no `pip install` or Node build step needed:
 
 ```mermaid
 flowchart LR
-    A["1. Macro & Cross-Asset Scan<br/>Sentiment, Rates, FX, AI"] --> B["2. Dual K-Lines & Indicators<br/>MA / SR-VP / PE / Margin"]
+    A["1. Macro & Cross-Asset Scan<br/>Sentiment, Rates, FX, AI"] --> B["2. Dual K-Lines & Indicators<br/>MA / SR-VP / PE / PB / Margin"]
     B --> C["3. Fib Entry & Forecast Cone<br/>Entry Levels + AI / MC"]
-    C --> D["4. Watchlist Major News<br/>Event Filter & Translation"]
-    D --> E["5. Multi-Market Rebalance<br/>Lot-Aware + Time-Machine"]
+    C --> D["4. Watchlist News & Financials<br/>Filings / Reverse DCF / 5Y Model"]
+    D --> E["5. 4-Tab Portfolio & Gatekeeper<br/>Transactions / Rebalance / Audit"]
 ```
 
 ---
@@ -176,14 +177,15 @@ Click tabs to preview all 4 operational walkthroughs (open the full hub at [Vide
 | Page | Description |
 | :--- | :--- |
 | [Video Walkthroughs (EN)](video-walkthroughs.md) | 4 short feature videos + full end-to-end walkthrough MP4 |
-| [UI, i18n &amp; Customization](../i18n-and-interface.md) | Zero-dep 4-language runtime, floating drawer, crosshair sync, and SEO |
+| [UI, i18n &amp; Customization](../i18n-and-interface.md) | Zero-dep 4-language runtime, 5 themes (incl. Pure White), Large Font, `LLM` / `Backend` tabs &amp; SEO |
 | [Forecast &amp; Entry Engine](../forecast-engine.md) | QuantGlass 4-model SSE streaming, local GBM Monte Carlo, and Fibonacci entry |
-| [Portfolio &amp; Rebalance](../portfolio-management.md) | Multi-market ledger schema, lot-aware sizing, and snapshots time-machine |
+| [Portfolio &amp; Rebalance](../portfolio-management.md) | 4-tab ledger, `transactions[]` with safe reversal, time-machine, and streaming Discipline Gatekeeper |
 | [Watchlist Major News](../watchlist-news.md) | RSS aggregation, deduplication, event tags, translation, and degradation |
-| [Charting &amp; Indicators](../charting-and-indicators.md) | Lightweight Charts dual-pane setup, Pine-style overlays, and drawing tools |
-| [Data Sources &amp; HTTP API](../data-sources-and-api.md) | Upstream feeds, TTL caching, and full REST / SSE endpoint reference |
-| [Architecture &amp; Deployment](../architecture.md) | Zero-dependency server lifecycle, env vars, and directory layout |
-| [FAQ](../faq.md) | Data feeds, Pine Script porting, ticker resolution, and split adjustments |
+| [Watchlist Financials &amp; Valuation](../watchlist-financials.md) | 4-market filings, Reverse DCF, 5-Year Expectation Model (`v3`), and BYOK LLM summary |
+| [Charting &amp; Indicators](../charting-and-indicators.md) | Lightweight Charts dual-pane setup, Pine-style overlays (`PE`/`PB`/`Margin`), and drawing tools |
+| [Data Sources &amp; HTTP API](../data-sources-and-api.md) | Upstream feeds, 4-market filings, TTL caching, and full REST / SSE endpoint reference |
+| [Architecture &amp; Deployment](../architecture.md) | Zero-dependency server lifecycle, BYOK key security boundary, env vars, and layout |
+| [FAQ](../faq.md) | Data feeds, BYOK key privacy, Gatekeeper offline rules, reversal vs. edit, and split adjustments |
 | [Changelog](../changelog.md) | Release history and feature updates |
 
 ---

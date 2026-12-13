@@ -405,6 +405,9 @@
     if (pop) {
       pop.hidden = !open;
     }
+    if (open && typeof doc.dispatchEvent === 'function') {
+      doc.dispatchEvent(new CustomEv('quant:rail-popover-open', { bubbles: true, detail: { source: 'language' } }));
+    }
     if (btn) {
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
       if (btn.classList) btn.classList.toggle('is-open', Boolean(open));
@@ -568,6 +571,7 @@
     t: t,
     applyDom: applyDom,
     syncLangControls: syncLangControls,
+    setLangPopoverOpen: _setPopoverOpen,
     onChange: onChange
   };
 

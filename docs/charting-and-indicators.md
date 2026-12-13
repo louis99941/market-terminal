@@ -15,7 +15,7 @@
 - **K 棒視覺設定**（左側欄「風格與 K 棒」頁籤）：
   - 方向慣例：`綠漲紅跌`（`intl`）或 `紅漲綠跌`（`tw`）
   - 實體樣式：`實心`（`solid`）或 `空心`（`hollow`）
-  - 終端配色：`Bloomberg`、`TradingView`、`Binance`、`IBKR` 四套主題（透過 CSS 變數與 `applyTheme()` 同步更新圖表畫布）
+  - 終端配色：`Bloomberg`、`TradingView`、`Binance`、`IBKR`、`白色`（`white`）五套主題（透過 CSS 變數與 `applyTheme()` 同步更新圖表畫布），並支援 `標準 / 加大` 字體切換
 - **雙欄十字線連動**：左側圖示列底部提供十字線連動圖示 (`#btnCrosshairSync`)，點擊可開啟 **`垂直連動`**（依週一／月份鍵值對齊日 K 與週／月 K 日期，並同步更新目標圖表 OHLCV 與副圖讀數）與 **`水平連動`**（對齊滑鼠所在價格水準）獨立開關，設定會自動保存於 `localStorage` 與工作區狀態中。
 
 ---

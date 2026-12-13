@@ -36,7 +36,8 @@
 
   function getTradingDates(count) {
     const dates = [];
-    const cur = new Date(2026, 10, 27); // 2026-11-27
+    const cur = new Date();
+    cur.setHours(0, 0, 0, 0);
     while (dates.length < count) {
       const day = cur.getDay();
       if (day !== 0 && day !== 6) {
@@ -1339,8 +1340,13 @@
     const dailyBB = calcBollinger(daily, 20, 2);
     const weeklyBB = calcBollinger(weekly, 20, 2);
 
+    const lastDaily = daily[daily.length - 1];
+    const timePart = (String(cfg.updatedAt || '').match(/\d{2}:\d{2}$/) || [])[0];
+    const simUpdatedAt = lastDaily && timePart ? `${lastDaily.date.slice(5)} ${timePart}` : cfg.updatedAt;
+
     return {
       ...cfg,
+      updatedAt: simUpdatedAt,
       ttmEps: cfg.ttmEps ?? null,
       fwdEps: cfg.fwdEps ?? null,
       source: 'sim',
@@ -1602,6 +1608,7 @@
         cur.chgPct = chgPct;
         cur.weekChgPct = weekChgPct;
         cur.monthChgPct = monthChgPct;
+        cur.daily = daily;
         cur.weekly = weekly;
         cur.updatedAt = data.updatedAtLocal || cur.updatedAt;
         if (data.regularMarketTime) cur.regularMarketTime = data.regularMarketTime;
@@ -2716,6 +2723,315 @@
     }
   }
 
+  async function fetchWatchlistFinancialsSummary(opts = {}) {
+    const {
+      symbol = '',
+      lang = undefined,
+      forceRefresh = false,
+      baseUrl = undefined,
+      model = undefined,
+      apiKey = undefined
+    } = opts || {};
+    try {
+      const res = await fetch('/api/watchlist/financials/summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          symbol: String(symbol || ''),
+          lang,
+          forceRefresh: Boolean(forceRefresh),
+          baseUrl,
+          model,
+          apiKey
+        }),
+        cache: 'no-store'
+      });
+      const data = await res.json().catch(() => null);
+      if (data && typeof data === 'object') {
+        if (data.ok) return data;
+        const statusCode = Number.isFinite(Number(data.statusCode)) && data.statusCode !== undefined && data.statusCode !== null
+          ? Number(data.statusCode)
+          : res.status;
+        return {
+          degraded: true,
+          stale: Boolean(data.stale),
+          ...data,
+          ok: false,
+          error: data.error || `HTTP ${res.status}`,
+          statusCode
+        };
+      }
+      return {
+        ok: false,
+        degraded: true,
+        stale: false,
+        error: `HTTP ${res.status}`,
+        statusCode: res.status
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        degraded: true,
+        stale: false,
+        error: String((err && err.message) || err),
+        statusCode: 0
+      };
+    }
+  }
+
+  function normalizeGatekeeperErrorResponse(data, httpStatus) {
+    if (data && typeof data === 'object') {
+      if (data.ok) return data;
+      const statusCode = Number.isFinite(Number(data.statusCode)) && data.statusCode !== undefined && data.statusCode !== null
+        ? Number(data.statusCode)
+        : httpStatus;
+      return {
+        degraded: true,
+        ...data,
+        ok: false,
+        error: data.error || `HTTP ${httpStatus}`,
+        statusCode
+      };
+    }
+    return {
+      ok: false,
+      degraded: true,
+      stale: false,
+      error: `HTTP ${httpStatus}`,
+      statusCode: httpStatus
+    };
+  }
+
+  function dispatchGatekeeperSseBlock(block, onProgress) {
+    const lines = String(block || '').split('\n');
+    let eventName = 'message';
+    const dataLines = [];
+    for (const line of lines) {
+      if (!line || line.startsWith(':')) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim() || 'message';
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (!dataLines.length) return null;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(dataLines.join('\n'));
+    } catch (_) {
+      return null;
+    }
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (eventName === 'progress' || eventName === 'heartbeat') {
+      if (typeof onProgress === 'function') {
+        try {
+          onProgress({ type: eventName, ...parsed });
+        } catch (_) {}
+      }
+      return null;
+    }
+    if (eventName === 'result') {
+      return parsed;
+    }
+    return null;
+  }
+
+  async function fetchDisciplineGatekeeperReview(opts = {}) {
+    const {
+      market = '',
+      symbol = '',
+      scope = undefined,
+      focusTxId = undefined,
+      lang = undefined,
+      forceRefresh = false,
+      baseUrl = undefined,
+      model = undefined,
+      apiKey = undefined,
+      demoLedger = undefined,
+      onProgress = undefined,
+      signal = undefined
+    } = opts || {};
+    const useStream = typeof onProgress === 'function';
+    const endpoint = useStream ? '/api/portfolio/gatekeeper/review/stream' : '/api/portfolio/gatekeeper/review';
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: useStream ? 'text/event-stream, application/json' : 'application/json'
+        },
+        body: JSON.stringify({
+          market: String(market || ''),
+          symbol: String(symbol || ''),
+          scope,
+          focusTxId,
+          lang,
+          forceRefresh: Boolean(forceRefresh),
+          baseUrl,
+          model,
+          apiKey,
+          demoLedger
+        }),
+        cache: 'no-store',
+        signal
+      });
+      const contentType = String((res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '') || '').toLowerCase();
+      if (!useStream || !contentType.includes('text/event-stream')) {
+        const data = await res.json().catch(() => null);
+        return normalizeGatekeeperErrorResponse(data, res.status);
+      }
+
+      let finalResult = null;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (value) {
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+          }
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx !== -1) {
+            const block = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            const maybeResult = dispatchGatekeeperSseBlock(block, onProgress);
+            if (maybeResult) finalResult = maybeResult;
+            sepIdx = buffer.indexOf('\n\n');
+          }
+          if (done) {
+            buffer += decoder.decode().replace(/\r\n/g, '\n');
+            break;
+          }
+        }
+        if (buffer.trim()) {
+          for (const block of buffer.split('\n\n')) {
+            const maybeResult = dispatchGatekeeperSseBlock(block, onProgress);
+            if (maybeResult) finalResult = maybeResult;
+          }
+        }
+      } else {
+        const text = (await res.text()).replace(/\r\n/g, '\n');
+        for (const block of text.split('\n\n')) {
+          const maybeResult = dispatchGatekeeperSseBlock(block, onProgress);
+          if (maybeResult) finalResult = maybeResult;
+        }
+      }
+
+      if (finalResult) {
+        return normalizeGatekeeperErrorResponse(finalResult, res.status || 200);
+      }
+      return {
+        ok: false,
+        degraded: true,
+        stale: false,
+        error: `Stream ended without result (HTTP ${res.status})`,
+        statusCode: res.status || 502
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        degraded: true,
+        stale: false,
+        error: String((err && err.message) || err),
+        statusCode: 0
+      };
+    }
+  }
+
+  async function testWatchlistFinancialsConnection(opts = {}) {
+    const {
+      baseUrl = undefined,
+      model = undefined,
+      apiKey = undefined
+    } = opts || {};
+    try {
+      const res = await fetch('/api/watchlist/financials/test-connection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ baseUrl, model, apiKey }),
+        cache: 'no-store'
+      });
+      const data = await res.json().catch(() => null);
+      if (data && typeof data === 'object') {
+        return {
+          ok: Boolean(data.ok),
+          statusCode: Number.isFinite(Number(data.statusCode)) && data.statusCode !== undefined && data.statusCode !== null
+            ? Number(data.statusCode)
+            : res.status,
+          model: data.model !== undefined ? data.model : (model || ''),
+          latencyMs: Number.isFinite(Number(data.latencyMs)) ? Number(data.latencyMs) : 0,
+          error: data.error || null,
+          errorType: data.errorType || null
+        };
+      }
+      return {
+        ok: false,
+        statusCode: res.status,
+        model: model || '',
+        latencyMs: 0,
+        error: `HTTP ${res.status}`,
+        errorType: 'http_error'
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: 0,
+        model: model || '',
+        latencyMs: 0,
+        error: String((err && err.message) || err),
+        errorType: 'network'
+      };
+    }
+  }
+
+  async function fetchWatchlistFinancialsModels(opts = {}) {
+    const {
+      baseUrl = undefined,
+      apiKey = undefined
+    } = opts || {};
+    try {
+      const res = await fetch('/api/watchlist/financials/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ baseUrl, apiKey }),
+        cache: 'no-store'
+      });
+      const data = await res.json().catch(() => null);
+      if (data && typeof data === 'object') {
+        return {
+          ok: Boolean(data.ok),
+          statusCode: Number.isFinite(Number(data.statusCode)) && data.statusCode !== undefined && data.statusCode !== null
+            ? Number(data.statusCode)
+            : res.status,
+          models: Array.isArray(data.models)
+            ? data.models.filter((entry) => typeof entry === 'string')
+            : [],
+          latencyMs: Number.isFinite(Number(data.latencyMs)) ? Number(data.latencyMs) : 0,
+          error: data.error || null,
+          errorType: data.errorType || null
+        };
+      }
+      return {
+        ok: false,
+        statusCode: res.status,
+        models: [],
+        latencyMs: 0,
+        error: `HTTP ${res.status}`,
+        errorType: 'http_error'
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: 0,
+        models: [],
+        latencyMs: 0,
+        error: String((err && err.message) || err),
+        errorType: 'network'
+      };
+    }
+  }
+
   function _computeEmaDerivatives(values) {
     const n = values.length;
     if (n < 2) {
@@ -2923,6 +3239,10 @@
     fetchMarginBalance,
     fetchWatchlistNews,
     translateWatchlistNewsSummary,
+    fetchWatchlistFinancialsSummary,
+    fetchDisciplineGatekeeperReview,
+    testWatchlistFinancialsConnection,
+    fetchWatchlistFinancialsModels,
     fetchQuantGlassHealth,
     startQuantGlassServices,
     streamQuantGlassForecast,

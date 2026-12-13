@@ -45,10 +45,10 @@
   <img src="docs/assets/whats-new-banner.png" alt="market-terminal 最新機能ハイライト" width="100%" />
 </p>
 
-- **4 言語リアルタイム切替**：`繁體中文 / English / 日本語 / 简体中文` を左サイドバーから即座に切替可能。
-- **ウォッチリスト重要ニュース**：複数ニュースソースを集約・重複排除・重要イベント分類し、API キー不要の翻訳に対応（[ガイド](docs/watchlist-news.md)）。
-- **フローティングサイドバー × クロスヘア連動**：チャート幅を圧迫しない浮層ドロワーと、日足・週/月足の垂直/水平クロスヘア連動（[詳細](docs/i18n-and-interface.md)）。
-- **スナップショット・タイムマシン × 年次ヒートマップ**：`A → B` 2 時点比較と 1〜12 月の月次パフォーマンスマトリクスを搭載（デモはすべて Demo Mode で録画）。
+- **ウォッチリスト決算 × Reverse DCF × 5 年期待リターンモデル**：左「決算（財報）」ドロワーに SEC EDGAR（米）／MOPS（台）／TDnet（日）公式開示、10 年 Reverse DCF、4 レジーム＋`EV/Sales` 備援の 5 年モデル（`v3`・インタラクティブスライダー付）と独立 BYOK **LLM 設定**タブを搭載（[ガイド](docs/watchlist-financials.md)）。
+- **4 タブ資産管理 × 取引明細 × LLM 規律ゲートキーパー**：`総覧` / `取引明細`（平均取得単価・`TWD/USD/JPY` 現金の自動同期と安全取消リバーサル）/ `タイムマシン` / `規律ゲートキーパー`（単一銘柄・単筆・全銘柄一括の SSE ストリーミング監査）へ拡張（[詳細](docs/portfolio-management.md)）。
+- **純白テーマ × 大文字サイズ × 8 モジュール状態パネル**：第 5 テーマ **白色（`white`）**、`標準 / 大` フォント切替、左下ポップオーバーの排他制御、8 モジュールを監視する「バックエンド状態」パネルを追加（[UI ガイド](docs/i18n-and-interface.md)）。
+- **4 言語切替・重要ニュース・クロスヘア連動**：`繁體中文 / English / 日本語 / 简体中文` の即時切替、重複排除＆API キー不要翻訳の重要ニュース（[ガイド](docs/watchlist-news.md)）、日足・週/月足の垂直/水平クロスヘア連動に対応。
 
 ---
 
@@ -105,10 +105,11 @@ python server.py --port 4173 --no-models
 
 ## 主な特徴
 
-1. **プロ向けデュアルチャート＆定量インジケーター**：日足＋週/月足の**垂直・水平クロスヘア連動**と描画ツールを搭載。`MA`、`VMA`、`BB`、`VWAP`、`MACD`、`RSI` に加え、`LIQ`（流動性スイープ）、`SR/VP`（出来高プロファイル＋動的サポート/レジスタンス）、`SMV`（異常出来高）、`PE`（±SD バリュエーション帯）、台湾・米国`信用残` 3 層微積分サブチャートと 4 テーマに対応。
+1. **プロ向けデュアルチャート＆定量インジケーター**：日足＋週/月足の**垂直・水平クロスヘア連動**と描画ツールを搭載。`MA`、`VMA`、`BB`、`VWAP`、`MACD`、`RSI` に加え、`LIQ`（流動性スイープ）、`SR/VP`（出来高プロファイル＋動的サポート/レジスタンス）、`SMV`（異常出来高）、`PE`（±SD バリュエーション帯）、`PB`（PBR±SD 逆算）、台湾・米国`信用残` 3 層微積分サブチャート、**5 テーマ（純白含む）**＆フォントサイズ切替に対応。
 2. **AI 予測 × フィボナッチ・エントリー価格**：QuantGlass 4 モデル予測またはローカル GBM モンテカルロの確率コーン、およびフィボナッチ押し目参考価格をチャート上へワンクリック描画（[詳細](docs/forecast-engine.md)）。
-3. **4 市場独立ポートフォリオ＆タイムマシン**：`TW / TWO / US / JP`（日本株単元株 100 株対応）と多通貨現金を TWD 基準で統合評価し、単元株単位のリバランス提案、`A → B` 比較、年次月次ヒートマップを提供（[詳細](docs/portfolio-management.md)）。
-4. **マクロ指標・重要ニュース・4 言語 UI**：CNN Fear & Greed、Fed タカ・ハト指数、米国債 10Y-2Y スプレッド、USD/TWD、OpenRouter 利用量を 10 分ごとに自動更新し、重要ニュースドロワーと 4 言語切替を統合。
+3. **ウォッチリスト決算・Reverse DCF・5 年期待モデル**：左「決算」ドロワーで 4 市場の公式開示（SEC EDGAR / MOPS / TDnet）と Yahoo `quoteSummary` を取得し、Reverse DCF と 5 年シナリオモデル、BYOK LLM 定性サマリーを統合（[詳細](docs/watchlist-financials.md)）。
+4. **4 タブ資産管理・取引明細・規律ゲートキーパー**：`TW / TWO / US / JP`（単元株 100 株対応）と多通貨現金を TWD 基準で統合し、売買明細＆安全リバーサル、単元株リバランス、`A → B` タイムマシン比較、年次ヒートマップ、SSE 配信の **LLM 規律ゲートキーパー** を提供（[詳細](docs/portfolio-management.md)）。
+5. **マクロ指標・重要ニュース・バックエンド状態・4 言語 UI**：CNN Fear & Greed、Fed タカ・ハト指数、米国債 10Y-2Y スプレッド、USD/TWD、OpenRouter 利用量を 10 分ごとに自動更新し、重要ニュースドロワー・8 モジュール監視・4 言語切替を統合。
 
 ---
 
@@ -128,18 +129,18 @@ python server.py --port 4173 --no-models
 
 ```mermaid
 flowchart LR
-    A["1. マクロ・クロスアセット確認<br/>心理・金利・為替・AI需給"] --> B["2. デュアルチャート分析<br/>MA / SR-VP / PE / 信用残"]
+    A["1. マクロ・クロスアセット確認<br/>心理・金利・為替・AI需給"] --> B["2. デュアルチャート分析<br/>MA / SR-VP / PE / PB / 信用残"]
     B --> C["3. エントリー価格＆予測<br/>Fib 目標 + AI / MC コーン"]
-    C --> D["4. 銘柄別重要ニュース<br/>イベント抽出・即時翻訳"]
-    D --> E["5. 4市場リバランス管理<br/>単元株試算・A→B比較"]
+    C --> D["4. 重要ニュース＆決算分析<br/>イベント / Reverse DCF / 5Yモデル"]
+    D --> E["5. 4タブ資産管理＆規律監査<br/>取引明細 / リバランス / Gatekeeper"]
 ```
 
 1. **銘柄検索**：上部検索バーにコード（例：`2330`、`NVDA`、`7203.T`）を入力して `GO`、またはウォッチリストから選択。
-2. **言語・外観切替**：左サイドバー下部の地球アイコンで言語切替、パレットでテーマ・ローソク足設定、照準アイコンで連動切替。
+2. **言語・外観・BYOK 設定**：左サイドバー下部の地球アイコンで 4 言語切替、パレットで 5 テーマ（白色含む）・文字サイズ・ローソク足設定、照準アイコンで連動切替、鍵アイコンで BYOK LLM を設定。
 3. **指標・描画**：チャート上部で各種指標をオン/オフし、左レールでトレンドライン・水平線・レンジ・定規を描画。
 4. **予測実行**：右下の予測パネルで期間（`10D–90D`）を選び実行（または `MC`）し、「チャート表示」で確率コーンを重ね合わせ。
-5. **資産管理**：左サイドバーからポートフォリオへ移動し、4 市場の保有株・リバランス・タイムマシンを確認。
-6. **ニュース確認**：ウォッチリスト内の「重要ニュース」を開き、市場・重要イベント別のフィルタリングと翻訳を実行。
+5. **ニュース・決算確認**：ウォッチリストの「重要ニュース」で市場・イベント別フィルタ＆翻訳、「決算」で Reverse DCF・5 年モデル・LLM サマリーを確認。
+6. **資産管理・規律監査**：ポートフォリオで `transactions[]` 取引記録・リバーサル、4 市場リバランス、タイムマシン、および「紀律守門人 Gatekeeper」を実行。
 
 ---
 
@@ -148,7 +149,7 @@ flowchart LR
 オンラインドキュメントは **[Read the Docs](https://market-terminal.readthedocs.io/zh-tw/latest/)** にて公開中です（[English ページ](https://market-terminal.readthedocs.io/zh-tw/latest/en/) および画面上部の**自動翻訳バー**で日本語を含む多言語翻訳に対応）：
 
 - [English Overview](docs/en/index.md) · [Video Walkthroughs (EN)](docs/en/video-walkthroughs.md) · [繁體中文 README](README.md) · [English README](README.en.md)
-- 詳細ガイド（自動翻訳バー対応）：[UI・多言語](docs/i18n-and-interface.md) · [予測エンジン](docs/forecast-engine.md) · [ポートフォリオ管理](docs/portfolio-management.md) · [重要ニュース](docs/watchlist-news.md) · [チャート＆指標](docs/charting-and-indicators.md) · [データソース＆API](docs/data-sources-and-api.md) · [アーキテクチャ](docs/architecture.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md)
+- 詳細ガイド（自動翻訳バー対応）：[UI・多言語](docs/i18n-and-interface.md) · [予測エンジン](docs/forecast-engine.md) · [ポートフォリオ管理](docs/portfolio-management.md) · [重要ニュース](docs/watchlist-news.md) · [決算＆バリュエーション](docs/watchlist-financials.md) · [チャート＆指標](docs/charting-and-indicators.md) · [データソース＆API](docs/data-sources-and-api.md) · [アーキテクチャ](docs/architecture.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md)
 
 ---
 
