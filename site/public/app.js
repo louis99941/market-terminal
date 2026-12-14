@@ -4686,7 +4686,7 @@
           if (asset) renderForecastPanel(asset);
           else updateForecastHeaderUI();
         } else if (asset) {
-          maybeAutoStreamForecast(asset);
+          renderForecastPanel(asset);
         } else {
           updateForecastHeaderUI();
         }
@@ -5267,7 +5267,7 @@
           closeAllForecastStreams();
           if (asset) renderForecastPanel(asset);
         } else if (asset) {
-          maybeAutoStreamForecast(asset);
+          renderForecastPanel(asset);
         }
       });
     }
@@ -5304,8 +5304,8 @@
       closeAllForecastStreams();
       const asset = ASSETS[state.symbol];
       if (asset) {
+        // Horizon changes update selection only; inference is user-triggered.
         renderForecastPanel(asset);
-        maybeAutoStreamForecast(asset);
       }
     });
 
