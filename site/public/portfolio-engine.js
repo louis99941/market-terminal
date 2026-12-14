@@ -19,6 +19,12 @@
     US: 1,
     JP: 100,
   };
+  const TX_REASON_CATS = ['open_position', 'add_position', 'reduce_position', 'take_profit', 'stop_loss', 'recurring_buy', 'other'];
+  const GATEKEEPER_VERDICTS = ['aligned', 'minor_deviation', 'severe_flaw'];
+  const GK_ALL_KEY = '__ALL__';
+  const PORTFOLIO_GOAL_MAX_LEN = 4000;
+  const HOLDING_THESIS_MAX_LEN = 1000;
+  function round2(x) { return Math.round(Number(x) * 100) / 100; }
   const ALLOCATION_PALETTE = [
     '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899',
     '#06b6d4', '#6366f1', '#14b8a6', '#f97316', '#a855f7',
@@ -56,6 +62,38 @@
     if (typeof asOf !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return false;
     const date = new Date(`${asOf}T00:00:00Z`);
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === asOf;
+  }
+
+  function isValidIsoTimestamp(value) {
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    if (trimmed.length < 1 || trimmed.length > 64) return false;
+    if (!/^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}/.test(trimmed)) return false;
+    return Number.isFinite(Date.parse(trimmed));
+  }
+
+  function trimCappedString(value, maxLen) {
+    return typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+  }
+
+  function normalizeInvestmentGoal(raw) {
+    const src = isRecord(raw) ? raw : {};
+    const updatedAt = isValidIsoTimestamp(src.updatedAt) ? src.updatedAt.trim() : null;
+    return {
+      strategy: trimCappedString(src.strategy, PORTFOLIO_GOAL_MAX_LEN),
+      allocationPrinciples: trimCappedString(src.allocationPrinciples, PORTFOLIO_GOAL_MAX_LEN),
+      updatedAt,
+    };
+  }
+
+  function normalizeHoldingThesis(rawHolding) {
+    const src = isRecord(rawHolding) ? rawHolding : {};
+    const thesisUpdatedAt = isValidIsoTimestamp(src.thesisUpdatedAt) ? src.thesisUpdatedAt.trim() : null;
+    return {
+      thesis: trimCappedString(src.thesis, HOLDING_THESIS_MAX_LEN),
+      invalidationCondition: trimCappedString(src.invalidationCondition, HOLDING_THESIS_MAX_LEN),
+      thesisUpdatedAt,
+    };
   }
 
   function taipeiDate(now) {
@@ -157,6 +195,22 @@
     ) {
       errors.push('現金目標比例必須介於 0% 到 100%');
     }
+    if (input.investmentGoal !== undefined && input.investmentGoal !== null) {
+      if (!isRecord(input.investmentGoal)) {
+        errors.push('全組合投資目標格式錯誤');
+      } else {
+        for (const field of ['strategy', 'allocationPrinciples']) {
+          const v = input.investmentGoal[field];
+          if (v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > PORTFOLIO_GOAL_MAX_LEN)) {
+            errors.push(`投資目標 ${field} 格式錯誤或超過 ${PORTFOLIO_GOAL_MAX_LEN} 字`);
+          }
+        }
+        const goalUpdatedAt = input.investmentGoal.updatedAt;
+        if (goalUpdatedAt !== undefined && goalUpdatedAt !== null && goalUpdatedAt !== '' && !isValidIsoTimestamp(goalUpdatedAt)) {
+          errors.push('投資目標更新時間格式錯誤');
+        }
+      }
+    }
     if (!Array.isArray(input.holdings)) return errors;
 
     let targetTotal = 0;
@@ -176,6 +230,15 @@
       }
       if (entry.name !== undefined && typeof entry.name !== 'string') {
         errors.push(`第 ${i + 1} 項名稱格式錯誤`);
+      }
+      for (const [field, label] of [['thesis', '持股理由'], ['invalidationCondition', '失效條件']]) {
+        const v = entry[field];
+        if (v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > HOLDING_THESIS_MAX_LEN)) {
+          errors.push(`第 ${i + 1} 項${label}格式錯誤或超過 ${HOLDING_THESIS_MAX_LEN} 字`);
+        }
+      }
+      if (entry.thesisUpdatedAt !== undefined && entry.thesisUpdatedAt !== null && entry.thesisUpdatedAt !== '' && !isValidIsoTimestamp(entry.thesisUpdatedAt)) {
+        errors.push(`第 ${i + 1} 項持股理由更新時間格式錯誤`);
       }
       if (entry.manualPriceOverride !== undefined && entry.manualPriceOverride !== null) {
         const q = entry.manualPriceOverride;
@@ -530,6 +593,498 @@
     return value.filter(isDailySnapshot).reduce((acc, row) => upsertDailySnapshot(acc, row), []);
   }
 
+  function createTransactionId(now) {
+    const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const p = (n, w) => String(n).padStart(w, '0');
+    const stamp = `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1, 2)}${p(d.getUTCDate(), 2)}T${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}${p(d.getUTCSeconds(), 2)}Z`;
+    let rand = '';
+    const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz';
+    try {
+      const buf = new Uint32Array(1);
+      const cr = globalThis.crypto && globalThis.crypto.getRandomValues ? globalThis.crypto : (typeof crypto !== 'undefined' ? crypto : null);
+      if (cr) { cr.getRandomValues(buf); let n = buf[0]; for (let i = 0; i < 6; i += 1) { rand += alphabet[n % 36]; n = Math.floor(n / 36) + (i === 5 ? buf[0] % 36 : 0); } }
+    } catch (e) { rand = ''; }
+    if (rand.length < 6) { let n = Math.floor(Math.random() * 2176782336); rand = ''; for (let i = 0; i < 6; i += 1) { rand += alphabet[n % 36]; n = Math.floor(n / 36); } }
+    return `tx_${stamp}_${rand.slice(0, 6)}`;
+  }
+
+  function isValidTransaction(row) {
+    if (!isRecord(row)) return false;
+    if (typeof row.id !== 'string' || !row.id.trim()) return false;
+    if (!isValidIsoDate(row.date)) return false;
+    if (!MARKETS.includes(row.market)) return false;
+    if (typeof row.symbol !== 'string' || !row.symbol.trim() || row.symbol.trim().length > 32) return false;
+    if (typeof row.name !== 'string' || row.name.length > 120) return false;
+    if (row.side !== 'buy' && row.side !== 'sell') return false;
+    if (!positive(row.quantity) || !positive(row.price)) return false;
+    if (!positive(row.amount) || Math.abs(round2(row.quantity * row.price) - row.amount) > 0.01) return false;
+    if (row.currency !== MARKET_CURRENCY_MAP[row.market]) return false;
+    if (!TX_REASON_CATS.includes(row.reasonCat)) return false;
+    if (row.note !== undefined && row.note !== null && typeof row.note !== 'string') return false;
+    if (typeof row.note === 'string' && row.note.length > 240) return false;
+    const plFinite = validNumber(row.realizedPl) && validNumber(row.realizedPlTwd);
+    const plNull = (row.realizedPl === null || row.realizedPl === undefined) && (row.realizedPlTwd === null || row.realizedPlTwd === undefined);
+    if (!plFinite && !plNull) return false;
+    if (!row.reversalOf) { if (row.side === 'sell' && !plFinite) return false; if (row.side === 'buy' && !plNull) return false; }
+    if (row.reversalOf !== null && row.reversalOf !== undefined && typeof row.reversalOf !== 'string') return false;
+    if (row.updatedAt !== undefined && row.updatedAt !== null && !isValidIsoTimestamp(row.updatedAt)) return false;
+    return true;
+  }
+
+  function parseTransactions(value) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    for (const row of value) {
+      if (!isRecord(row)) continue;
+      let candidate = row;
+      if (typeof row.note === 'string' && row.note.length > 240) candidate = { ...row, note: row.note.slice(0, 240) };
+      if (isValidTransaction(candidate)) out.push(candidate);
+    }
+    return out;
+  }
+
+  function findTransactionById(list, id) {
+    if (!Array.isArray(list)) return undefined;
+    return list.find((t) => t && t.id === id);
+  }
+
+  function lotFor(doc, market) {
+    const settings = doc && isRecord(doc.settings) ? doc.settings : {};
+    const lots = isRecord(settings.marketMinimumShares) ? settings.marketMinimumShares : {};
+    const v = validNumber(lots[market]) && lots[market] > 0 ? lots[market] : DEFAULT_MARKET_MINIMUM_SHARES[market];
+    return v && v > 0 ? v : 1;
+  }
+  function isLotMultiple(qty, lot) { if (lot <= 1) return true; const r = qty % lot; return Math.min(r, lot - r) <= 1e-9 || r <= 1e-9; }
+
+  function validateTransaction(tx, doc) {
+    const errors = [];
+    const safeDoc = isRecord(doc) ? doc : {};
+    const txs = Array.isArray(safeDoc.transactions) ? safeDoc.transactions : [];
+    const portfolio = isRecord(safeDoc.portfolio) ? safeDoc.portfolio : {};
+    const holdings = Array.isArray(portfolio.holdings) ? portfolio.holdings : [];
+    const cash = isRecord(portfolio.cash) ? portfolio.cash : {};
+    if (!isRecord(tx)) return ['交易資料格式錯誤'];
+    if (typeof tx.id !== 'string' || !tx.id.trim()) errors.push('交易識別碼不可空白');
+    else if (txs.some((t) => t && t.id === tx.id)) errors.push('交易識別碼重複');
+    if (!isValidIsoDate(tx.date)) errors.push('交易日期無效');
+    if (!MARKETS.includes(tx.market)) errors.push('交易市場無效');
+    if (typeof tx.symbol !== 'string' || !tx.symbol.trim() || tx.symbol.trim().length > 32) errors.push('交易標的代碼無效');
+    if (typeof tx.name !== 'string' || tx.name.length > 120) errors.push('交易名稱無效');
+    if (tx.side !== 'buy' && tx.side !== 'sell') errors.push('交易類型必須是買進或賣出');
+    if (!positive(tx.quantity)) errors.push('交易股數必須大於零');
+    if (!positive(tx.price)) errors.push('交易價格必須大於零');
+    if (!positive(tx.amount)) errors.push('交易金額必須大於零');
+    else if (positive(tx.quantity) && positive(tx.price) && Math.abs(round2(tx.quantity * tx.price) - tx.amount) > 0.01) errors.push('交易金額必須等於股數乘成交價');
+    if (tx.currency !== MARKET_CURRENCY_MAP[tx.market]) errors.push('交易幣別必須與市場一致');
+    if (!TX_REASON_CATS.includes(tx.reasonCat)) errors.push('交易原因分類無效');
+    if (tx.note !== undefined && tx.note !== null) {
+      if (typeof tx.note !== 'string') errors.push('交易備註格式錯誤');
+      else if (tx.note.length > 240) errors.push('交易備註不得超過 240 字');
+    }
+    if ((tx.reversalOf !== null && tx.reversalOf !== undefined && typeof tx.reversalOf !== 'string')) errors.push('沖正目標格式錯誤');
+    if (tx.updatedAt !== undefined && tx.updatedAt !== null && !isValidIsoTimestamp(tx.updatedAt)) errors.push('交易更動時間格式錯誤');
+    const orig = tx.reversalOf ? findTransactionById(txs, tx.reversalOf) : null;
+    const isReversal = Boolean(tx.reversalOf);
+    if (isReversal) {
+      if (!orig) errors.push('沖正目標不存在');
+      else {
+        if (orig.reversalOf) errors.push('沖正列本身不得被沖正');
+        if (txs.some((t) => t && t.reversalOf === tx.reversalOf)) errors.push('該交易已被沖正');
+      }
+    }
+    if (positive(tx.quantity) && MARKETS.includes(tx.market)) {
+      if (!isLotMultiple(tx.quantity, lotFor(safeDoc, tx.market))) errors.push(`交易股數必須為最小單位 ${lotFor(safeDoc, tx.market)} 的整數倍`);
+    }
+    const key = quoteKey(tx.market, tx.symbol);
+    const holding = holdings.find((h) => h && typeof h.market === 'string' && typeof h.symbol === 'string' && quoteKey(h.market, h.symbol) === key);
+    const fxRates = safeDoc.quoteCache && isRecord(safeDoc.quoteCache.fx) && isRecord(safeDoc.quoteCache.fx.rates) ? safeDoc.quoteCache.fx.rates : {};
+    const fxOf = (cur) => (cur === 'TWD' ? 1 : (positive(fxRates[cur]) ? fxRates[cur] : undefined));
+    if (!isReversal) {
+      if (tx.side === 'buy') {
+        if (positive(tx.amount) && tx.currency && validNumber(cash[tx.currency]) && round2(tx.amount) > round2(cash[tx.currency])) errors.push('該幣別現金不足');
+        else if (positive(tx.amount) && tx.currency && !validNumber(cash[tx.currency])) errors.push('該幣別現金不足');
+      } else if (tx.side === 'sell') {
+        if (!holding) errors.push('賣出標的必須是現有持股');
+        else if (positive(tx.quantity) && tx.quantity > holding.quantity) errors.push('賣出股數超過持有股數');
+        if (tx.market && tx.currency !== 'TWD' && fxOf(tx.currency) === undefined) errors.push('缺少匯率，無法賣出');
+        if (tx.currency === 'TWD' && fxOf('TWD') === undefined) errors.push('缺少匯率，無法賣出');
+      }
+    } else if (orig) {
+      if (orig.side === 'buy' && tx.side === 'sell') {
+        if (!holding) errors.push('沖正股數超過持有股數');
+        else if (positive(tx.quantity) && tx.quantity > holding.quantity) errors.push('沖正股數超過持有股數');
+      } else if (orig.side === 'sell' && tx.side === 'buy') {
+        if (positive(tx.amount) && tx.currency && validNumber(cash[tx.currency]) && round2(tx.amount) > round2(cash[tx.currency])) errors.push('該幣別現金不足');
+        else if (positive(tx.amount) && tx.currency && !validNumber(cash[tx.currency])) errors.push('該幣別現金不足');
+      }
+    }
+    return errors;
+  }
+
+  function cloneLedgerDoc(doc) {
+    const src = isRecord(doc) ? doc : {};
+    const clone = { ...src };
+    clone.portfolio = {
+      ...(isRecord(src.portfolio) ? src.portfolio : {}),
+      holdings: (Array.isArray(src.portfolio && src.portfolio.holdings) ? src.portfolio.holdings : []).map((h) => ({ ...h })),
+      cash: { ...((src.portfolio && src.portfolio.cash) || {}) },
+    };
+    if (src.portfolio && src.portfolio.investmentGoal !== undefined) {
+      clone.portfolio.investmentGoal = normalizeInvestmentGoal(src.portfolio.investmentGoal);
+    }
+    if (isRecord(src.settings)) { clone.settings = { ...src.settings }; if (isRecord(src.settings.marketMinimumShares)) clone.settings.marketMinimumShares = { ...src.settings.marketMinimumShares }; }
+    if (Array.isArray(src.transactions)) clone.transactions = src.transactions.map((t) => ({ ...t }));
+    else clone.transactions = [];
+    if (isRecord(src.quoteCache)) clone.quoteCache = { ...src.quoteCache, fx: isRecord(src.quoteCache.fx) ? { ...src.quoteCache.fx, rates: { ...((src.quoteCache.fx && src.quoteCache.fx.rates) || {}) } } : src.quoteCache.fx, quotes: Array.isArray(src.quoteCache.quotes) ? src.quoteCache.quotes.map((q) => ({ ...q })) : src.quoteCache.quotes };
+    if (Array.isArray(src.history)) clone.history = src.history.map((h) => ({ ...h }));
+    return clone;
+  }
+
+  function applyTransaction(doc, tx) {
+    const clone = cloneLedgerDoc(doc);
+    const errors = validateTransaction(tx, clone);
+    if (errors.length) return { ok: false, errors };
+    const currency = tx.currency;
+    const amount = round2(tx.amount);
+    const key = quoteKey(tx.market, tx.symbol);
+    const holdings = clone.portfolio.holdings;
+    let holding = holdings.find((h) => quoteKey(h.market, h.symbol) === key);
+    const isReversal = Boolean(tx.reversalOf);
+    const orig = isReversal ? findTransactionById(clone.transactions, tx.reversalOf) : null;
+    const fxRates = clone.quoteCache && isRecord(clone.quoteCache.fx) && isRecord(clone.quoteCache.fx.rates) ? clone.quoteCache.fx.rates : {};
+    const stored = { ...tx };
+    if (tx.note === undefined) delete stored.note;
+    if (stored.reversalOf === undefined) stored.reversalOf = null;
+    if (!isReversal && tx.side === 'buy') {
+      stored.realizedPl = null; stored.realizedPlTwd = null;
+      if (!holding) {
+        holding = { market: tx.market, symbol: String(tx.symbol).trim().toUpperCase(), name: tx.name, averageCost: tx.price, quantity: tx.quantity, targetWeightPct: validNumber(tx.targetWeightPct) ? tx.targetWeightPct : 0 };
+        holdings.push(holding);
+      } else {
+        const oldQty = holding.quantity; const oldAvg = holding.averageCost;
+        holding.averageCost = (oldQty * oldAvg + tx.quantity * tx.price) / (oldQty + tx.quantity);
+        holding.quantity = oldQty + tx.quantity;
+      }
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) - amount);
+    } else if (!isReversal && tx.side === 'sell') {
+      const fx = currency === 'TWD' ? 1 : fxRates[currency];
+      const realized = round2((tx.price - holding.averageCost) * tx.quantity);
+      stored.realizedPl = realized;
+      stored.realizedPlTwd = round2(realized * fx);
+      holding.quantity -= tx.quantity;
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) + amount);
+    } else if (isReversal && orig && orig.side === 'buy') {
+      // buy-reversal: sell-like undo
+      const oldQty = holding.quantity; const oldAvg = holding.averageCost;
+      const remaining = oldQty - tx.quantity;
+      if (remaining === 0) { holding.averageCost = 0; holding.quantity = 0; }
+      else {
+        const newAvg = (oldQty * oldAvg - tx.quantity * orig.price) / remaining;
+        if (newAvg < -1e-9) return { ok: false, errors: ['沖正後平均成本不可為負數'] };
+        holding.averageCost = newAvg < 0 ? 0 : newAvg;
+        holding.quantity = remaining;
+      }
+      stored.realizedPl = validNumber(tx.realizedPl) ? round2(tx.realizedPl) : null; stored.realizedPlTwd = validNumber(tx.realizedPlTwd) ? round2(tx.realizedPlTwd) : null;
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) + amount);
+    } else if (isReversal && orig && orig.side === 'sell') {
+      if (!holding) {
+        holding = { market: tx.market, symbol: String(tx.symbol).trim().toUpperCase(), name: orig.name, averageCost: orig.price, quantity: tx.quantity, targetWeightPct: 0 };
+        holdings.push(holding);
+      } else {
+        const oldQty = holding.quantity; const oldAvg = holding.averageCost;
+        holding.averageCost = oldQty + tx.quantity === 0 ? orig.price : (oldQty * oldAvg + tx.quantity * orig.price) / (oldQty + tx.quantity);
+        holding.quantity = oldQty + tx.quantity;
+      }
+      stored.realizedPl = round2(-Number(orig.realizedPl || 0));
+      stored.realizedPlTwd = round2(-Number(orig.realizedPlTwd || 0));
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) - amount);
+    } else {
+      return { ok: false, errors: ['沖正目標無效'] };
+    }
+    if (typeof stored.note === 'string') stored.note = stored.note.slice(0, 240);
+    clone.transactions.push(stored);
+    const docErrors = validatePortfolioDocument(clone.portfolio);
+    if (docErrors.length) return { ok: false, errors: docErrors };
+    return { ok: true, doc: clone };
+  }
+
+  // In-place edit/delete of an existing transaction row. Holdings and
+  // cash are materialized state with a baseline outside the transaction
+  // list (holdings can be adjusted directly), so replaying from zero
+  // would lose that baseline. Instead adjust the CURRENT holdings/cash
+  // by the inverse effect of the old row and the forward effect of the
+  // new row (delta anchored on current state). Known limitation: editing
+  // an early buy does not re-price later sells of the same instrument;
+  // their stored realizedPl may drift from a full replay.
+  // Deleting/editing history must not fail just because the materialized
+  // cash (which can be adjusted independently of transactions) would go
+  // negative when a sell's proceeds are removed. Clamp at zero; the user
+  // can correct cash via the cash settings if the true balance differs.
+  function clampNegativeCash(clone) {
+    const cash = clone.portfolio && isRecord(clone.portfolio.cash) ? clone.portfolio.cash : null;
+    if (!cash) return;
+    Object.keys(cash).forEach((cur) => {
+      if (validNumber(cash[cur]) && cash[cur] < 0) cash[cur] = 0;
+    });
+  }
+
+  function findHoldingIndex(holdings, market, symbol) {
+    const key = quoteKey(market, symbol);
+    return holdings.findIndex((h) => h && typeof h.market === 'string' && typeof h.symbol === 'string' && quoteKey(h.market, h.symbol) === key);
+  }
+
+  function applyInverseEffect(clone, row) {
+    const holdings = clone.portfolio.holdings;
+    const currency = row.currency;
+    const amount = round2(row.amount);
+    const idx = findHoldingIndex(holdings, row.market, row.symbol);
+    let holding = idx >= 0 ? holdings[idx] : null;
+    if (row.reversalOf) {
+      const orig = findTransactionById(clone.transactions, row.reversalOf);
+      if (!orig) return '沖正目標不存在';
+      if (orig.side === 'buy') {
+        // reversal-of-buy is a sell-like row: inverse buys the shares back
+        if (!holding) {
+          holding = { market: row.market, symbol: String(row.symbol).trim().toUpperCase(), name: orig.name, averageCost: orig.price, quantity: row.quantity, targetWeightPct: 0 };
+          holdings.push(holding);
+        } else {
+          const oldQty = holding.quantity;
+          holding.averageCost = oldQty + row.quantity === 0 ? orig.price : (oldQty * holding.averageCost + row.quantity * orig.price) / (oldQty + row.quantity);
+          holding.quantity = oldQty + row.quantity;
+        }
+        clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) - amount);
+      } else {
+        // reversal-of-sell is a buy-like row: applyTransaction restored shares
+        // at orig.price, so inverse must deduct at orig.price as well.
+        if (!holding) return '沖正股數超過持有股數';
+        const oldQty = holding.quantity;
+        const remaining = oldQty - row.quantity;
+        if (remaining <= 0) { holding.averageCost = 0; holding.quantity = 0; }
+        else {
+          const newAvg = (oldQty * holding.averageCost - row.quantity * orig.price) / remaining;
+          if (newAvg < -1e-9) return '沖正後平均成本不可為負數';
+          holding.averageCost = newAvg < 0 ? 0 : newAvg;
+          holding.quantity = remaining;
+        }
+        clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) + amount);
+      }
+      return null;
+    }
+    if (row.side === 'buy') {
+      // Clamp instead of blocking: the instrument may already be fully
+      // sold (or removed), in which case this buy's shares no longer
+      // exist in holdings — deleting/editing it must not fail on the
+      // reduction. The row is removed/patched anyway; the final
+      // validatePortfolioDocument still guards the resulting state.
+      if (!holding) {
+        // nothing to deduct
+      } else {
+        const oldQty = holding.quantity;
+        const remaining = oldQty - row.quantity;
+        if (remaining <= 0) { holding.averageCost = 0; holding.quantity = 0; }
+        else {
+          const newAvg = (oldQty * holding.averageCost - row.quantity * row.price) / remaining;
+          holding.averageCost = !validNumber(newAvg) || newAvg < 0 ? 0 : newAvg;
+          holding.quantity = remaining;
+        }
+      }
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) + amount);
+    } else {
+      // sell inverse: buy the shares back at the implied average cost at
+      // sell time (price - realizedPl/quantity), NOT the sell price —
+      // a sell did not change averageCost, so undo must restore it.
+      if (!holding) {
+        const rawAvg0 = validNumber(row.realizedPl) && positive(row.quantity) ? row.price - row.realizedPl / row.quantity : row.price;
+        const impliedAvg0 = Math.max(0, rawAvg0);
+        holding = { market: row.market, symbol: String(row.symbol).trim().toUpperCase(), name: row.name, averageCost: impliedAvg0, quantity: row.quantity, targetWeightPct: 0 };
+        holdings.push(holding);
+      } else {
+        const rawAvg = validNumber(row.realizedPl) && positive(row.quantity) ? row.price - row.realizedPl / row.quantity : row.price;
+        const impliedAvg = Math.max(0, rawAvg);
+        const oldQty = holding.quantity;
+        holding.averageCost = oldQty + row.quantity === 0 ? impliedAvg : (oldQty * holding.averageCost + row.quantity * impliedAvg) / (oldQty + row.quantity);
+        holding.quantity = oldQty + row.quantity;
+      }
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) - amount);
+    }
+    return null;
+  }
+
+  function applyForwardEffect(clone, row) {
+    const holdings = clone.portfolio.holdings;
+    const currency = row.currency;
+    const amount = round2(row.amount);
+    const idx = findHoldingIndex(holdings, row.market, row.symbol);
+    let holding = idx >= 0 ? holdings[idx] : null;
+    if (row.side === 'buy') {
+      if (!holding) {
+        holding = { market: row.market, symbol: String(row.symbol).trim().toUpperCase(), name: row.name, averageCost: row.price, quantity: row.quantity, targetWeightPct: validNumber(row.targetWeightPct) ? row.targetWeightPct : 0 };
+        holdings.push(holding);
+      } else {
+        const oldQty = holding.quantity;
+        holding.averageCost = (oldQty * holding.averageCost + row.quantity * row.price) / (oldQty + row.quantity);
+        holding.quantity = oldQty + row.quantity;
+      }
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) - amount);
+      row.realizedPl = null; row.realizedPlTwd = null;
+    } else {
+      if (!holding) return '賣出標的必須是現有持股';
+      const fxRates = clone.quoteCache && isRecord(clone.quoteCache.fx) && isRecord(clone.quoteCache.fx.rates) ? clone.quoteCache.fx.rates : {};
+      const fx = currency === 'TWD' ? 1 : fxRates[currency];
+      if (!validNumber(fx)) return '缺少匯率，無法賣出';
+      const realized = round2((row.price - holding.averageCost) * row.quantity);
+      row.realizedPl = realized;
+      row.realizedPlTwd = round2(realized * fx);
+      holding.quantity -= row.quantity;
+      clone.portfolio.cash[currency] = round2((validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0) + amount);
+    }
+    return null;
+  }
+
+  function updateTransaction(doc, id, patch) {
+    const clone = cloneLedgerDoc(doc);
+    const txs = clone.transactions;
+    const at = txs.findIndex((t) => t && t.id === id);
+    if (at < 0) return { ok: false, errors: ['交易不存在'] };
+    const orig = txs[at];
+    if (orig.reversalOf) return { ok: false, errors: ['沖正列不可編輯'] };
+    if (txs.some((t) => t && t.reversalOf === id)) return { ok: false, errors: ['該交易已有沖正列，請先刪除沖正列'] };
+    const p = isRecord(patch) ? patch : {};
+    const updated = {
+      ...orig,
+      date: p.date !== undefined ? p.date : orig.date,
+      market: p.market !== undefined ? p.market : orig.market,
+      symbol: String(p.symbol !== undefined ? p.symbol : orig.symbol || '').trim().toUpperCase(),
+      name: p.name !== undefined ? p.name : orig.name,
+      side: p.side !== undefined ? p.side : orig.side,
+      quantity: p.quantity !== undefined ? p.quantity : orig.quantity,
+      price: p.price !== undefined ? p.price : orig.price,
+      reasonCat: p.reasonCat !== undefined ? p.reasonCat : orig.reasonCat,
+      note: p.note !== undefined ? p.note : orig.note,
+    };
+    updated.currency = MARKET_CURRENCY_MAP[updated.market];
+    updated.amount = positive(updated.quantity) && positive(updated.price) ? round2(updated.quantity * updated.price) : NaN;
+    updated.updatedAt = new Date().toISOString();
+
+    const sameInstrument = orig.market === updated.market && quoteKey(orig.market, orig.symbol) === quoteKey(updated.market, updated.symbol);
+    const metadataOnly = sameInstrument && orig.side === updated.side && orig.quantity === updated.quantity && orig.price === updated.price;
+
+    if (metadataOnly) {
+      const metaErrors = [];
+      if (!isValidIsoDate(updated.date)) metaErrors.push('交易日期無效');
+      if (typeof updated.name !== 'string' || updated.name.length > 120) metaErrors.push('交易名稱無效');
+      if (!TX_REASON_CATS.includes(updated.reasonCat)) metaErrors.push('交易原因分類無效');
+      if (updated.note !== undefined && updated.note !== null) {
+        if (typeof updated.note !== 'string') metaErrors.push('交易備註格式錯誤');
+        else if (updated.note.length > 240) metaErrors.push('交易備註不得超過 240 字');
+      }
+      if (metaErrors.length) return { ok: false, errors: metaErrors };
+      if (!isValidTransaction(updated)) return { ok: false, errors: ['交易資料不完整'] };
+      txs.splice(at, 1, updated);
+      return { ok: true, doc: clone };
+    }
+
+    const holdings = clone.portfolio.holdings;
+    const origIdx = findHoldingIndex(holdings, orig.market, orig.symbol);
+    const origHolding = origIdx >= 0 ? holdings[origIdx] : null;
+    const partialSoldBuyEdit = sameInstrument && orig.side === 'buy' && updated.side === 'buy' && (!origHolding || origHolding.quantity < orig.quantity);
+
+    if (partialSoldBuyEdit) {
+      const fieldErrors = [];
+      if (!isValidIsoDate(updated.date)) fieldErrors.push('交易日期無效');
+      if (!MARKETS.includes(updated.market)) fieldErrors.push('交易市場無效');
+      if (typeof updated.symbol !== 'string' || !updated.symbol.trim() || updated.symbol.trim().length > 32) fieldErrors.push('交易標的代碼無效');
+      if (typeof updated.name !== 'string' || updated.name.length > 120) fieldErrors.push('交易名稱無效');
+      if (!positive(updated.quantity)) fieldErrors.push('交易股數必須大於零');
+      if (!positive(updated.price)) fieldErrors.push('交易價格必須大於零');
+      if (!positive(updated.amount)) fieldErrors.push('交易金額必須大於零');
+      if (!TX_REASON_CATS.includes(updated.reasonCat)) fieldErrors.push('交易原因分類無效');
+      if (updated.note !== undefined && updated.note !== null) {
+        if (typeof updated.note !== 'string') fieldErrors.push('交易備註格式錯誤');
+        else if (updated.note.length > 240) fieldErrors.push('交易備註不得超過 240 字');
+      }
+      if (positive(updated.quantity) && MARKETS.includes(updated.market)) {
+        const lot = lotFor(clone, updated.market);
+        if (!isLotMultiple(updated.quantity, lot)) fieldErrors.push(`交易股數必須為最小單位 ${lot} 的整數倍`);
+      }
+      if (fieldErrors.length) return { ok: false, errors: fieldErrors };
+
+      const currency = updated.currency;
+      const deltaQty = updated.quantity - orig.quantity;
+      const deltaAmt = round2(updated.amount - orig.amount);
+      const curCash = validNumber(clone.portfolio.cash[currency]) ? clone.portfolio.cash[currency] : 0;
+      if (deltaAmt > 0 && round2(deltaAmt) > round2(curCash)) {
+        return { ok: false, errors: ['該幣別現金不足'] };
+      }
+      clone.portfolio.cash[currency] = round2(curCash - deltaAmt);
+      clampNegativeCash(clone);
+
+      if (deltaQty > 0) {
+        if (!origHolding) {
+          holdings.push({ market: updated.market, symbol: updated.symbol, name: updated.name, averageCost: updated.price, quantity: deltaQty, targetWeightPct: validNumber(updated.targetWeightPct) ? updated.targetWeightPct : 0 });
+        } else {
+          const oldQty = origHolding.quantity;
+          origHolding.averageCost = (oldQty * origHolding.averageCost + deltaQty * updated.price) / (oldQty + deltaQty);
+          origHolding.quantity = oldQty + deltaQty;
+        }
+      } else if (deltaQty < 0) {
+        if (origHolding) {
+          const nextQty = origHolding.quantity - Math.abs(deltaQty);
+          if (nextQty <= 0) { origHolding.quantity = 0; origHolding.averageCost = 0; }
+          else { origHolding.quantity = nextQty; }
+        }
+      } else if (origHolding && origHolding.quantity > 0 && deltaAmt !== 0) {
+        origHolding.averageCost = Math.max(0, (origHolding.quantity * origHolding.averageCost + deltaAmt) / origHolding.quantity);
+      }
+      updated.realizedPl = null;
+      updated.realizedPlTwd = null;
+      if (!isValidTransaction(updated)) return { ok: false, errors: ['交易資料不完整'] };
+      txs.splice(at, 1, updated);
+      const docErrors = validatePortfolioDocument(clone.portfolio);
+      if (docErrors.length) return { ok: false, errors: docErrors };
+      return { ok: true, doc: clone };
+    }
+
+    const inverseErr = applyInverseEffect(clone, orig);
+    if (inverseErr) return { ok: false, errors: [inverseErr] };
+    txs.splice(at, 1);
+    const errors = validateTransaction(updated, clone);
+    if (errors.length) return { ok: false, errors };
+    const forwardErr = applyForwardEffect(clone, updated);
+    if (forwardErr) return { ok: false, errors: [forwardErr] };
+    if (!sameInstrument && orig.side === 'buy') {
+      const staleIdx = findHoldingIndex(holdings, orig.market, orig.symbol);
+      if (staleIdx >= 0) {
+        const stale = holdings[staleIdx];
+        if (stale && stale.quantity === 0 && (stale.targetWeightPct || 0) === 0 && !stale.thesis && !stale.invalidationCondition) {
+          holdings.splice(staleIdx, 1);
+        }
+      }
+    }
+    if (!isValidTransaction(updated)) return { ok: false, errors: ['交易資料不完整'] };
+    txs.splice(at, 0, updated);
+    clampNegativeCash(clone);
+    const docErrors = validatePortfolioDocument(clone.portfolio);
+    if (docErrors.length) return { ok: false, errors: docErrors };
+    return { ok: true, doc: clone };
+  }
+
+  function deleteTransaction(doc, id) {
+    const clone = cloneLedgerDoc(doc);
+    const txs = clone.transactions;
+    const at = txs.findIndex((t) => t && t.id === id);
+    if (at < 0) return { ok: false, errors: ['交易不存在'] };
+    const row = txs[at];
+    if (!row.reversalOf && txs.some((t) => t && t.reversalOf === id)) return { ok: false, errors: ['該交易已有沖正列，請先刪除沖正列'] };
+    const inverseErr = applyInverseEffect(clone, row);
+    if (inverseErr) return { ok: false, errors: [inverseErr] };
+    txs.splice(at, 1);
+    clampNegativeCash(clone);
+    const docErrors = validatePortfolioDocument(clone.portfolio);
+    if (docErrors.length) return { ok: false, errors: docErrors };
+    return { ok: true, doc: clone };
+  }
+
   function createManualSnapshot(input) {
     if (!isRecord(input) || !isValidIsoDate(input.date)) return null;
     const stock = Number(input.totalStockTwd);
@@ -685,13 +1240,18 @@
     const today = taipeiDate();
     const portfolio = {
       holdings: [
-        { market: 'TW', symbol: '2330', name: '台積電', averageCost: 890, quantity: 1000, targetWeightPct: 40, longTermTargetPrice: 1250 },
+        { market: 'TW', symbol: '2330', name: '台積電', averageCost: 890, quantity: 1000, targetWeightPct: 40, longTermTargetPrice: 1250, thesis: 'AI 加速器需求延續且市占率穩居龍頭', invalidationCondition: '連續兩季營收年增轉負或毛利率跌破 50%', thesisUpdatedAt: `${today}T00:00:00Z` },
         { market: 'TWO', symbol: '6488', name: '環球晶', averageCost: 410, quantity: 400, targetWeightPct: 12, longTermTargetPrice: 520 },
-        { market: 'US', symbol: 'NVDA', name: 'NVIDIA', averageCost: 112.5, quantity: 80, targetWeightPct: 26, longTermTargetPrice: 175 },
+        { market: 'US', symbol: 'NVDA', name: 'NVIDIA', averageCost: 112.5, quantity: 80, targetWeightPct: 26, longTermTargetPrice: 175, thesis: '資料中心資本支出成長且 CUDA 生態護城河穩固', invalidationCondition: '主要雲端客戶資本支出轉為年減', thesisUpdatedAt: `${today}T00:00:00Z` },
         { market: 'JP', symbol: '7203', name: 'Toyota', averageCost: 2650, quantity: 200, targetWeightPct: 10, longTermTargetPrice: 3200 },
       ],
       cash: { TWD: 165000, USD: 2200, JPY: 180000 },
       targetCashWeightPct: 12,
+      investmentGoal: {
+        strategy: '以權值成長股為核心，搭配多元市場分散波動',
+        allocationPrinciples: '單一市場不超過五成，高波動個股合計不超過三成',
+        updatedAt: `${today}T00:00:00Z`,
+      },
     };
     const snapshot = {
       quotes: [
@@ -777,7 +1337,126 @@
       history.push(snap);
       step += 1;
     }
-    return { portfolio, snapshot, history };
+    const transactions = [
+      { id: 'tx_demo_2330_open', date: today, market: 'TW', symbol: '2330', name: '台積電', side: 'buy', quantity: 1000, price: 890, amount: 890000, currency: 'TWD', realizedPl: null, realizedPlTwd: null, reasonCat: 'open_position', note: '示範建倉', reversalOf: null, createdAt: `${today}T02:41:21Z` },
+      { id: 'tx_demo_nvda_sell', date: today, market: 'US', symbol: 'NVDA', name: 'NVIDIA', side: 'sell', quantity: 20, price: 138.4, amount: 2768, currency: 'USD', realizedPl: 518, realizedPlTwd: round2(518 * 32.45), reasonCat: 'take_profit', reversalOf: null, createdAt: `${today}T02:42:21Z` },
+      { id: 'tx_demo_6488_buy', date: today, market: 'TWO', symbol: '6488', name: '環球晶', side: 'buy', quantity: 400, price: 410, amount: 164000, currency: 'TWD', realizedPl: null, realizedPlTwd: null, reasonCat: 'open_position', reversalOf: null, createdAt: `${today}T02:43:21Z` },
+      { id: 'tx_demo_6488_reversal', date: today, market: 'TWO', symbol: '6488', name: '環球晶', side: 'sell', quantity: 100, price: 410, amount: 41000, currency: 'TWD', realizedPl: 0, realizedPlTwd: 0, reasonCat: 'open_position', note: '沖正 tx_demo_6488_buy', reversalOf: 'tx_demo_6488_buy', createdAt: `${today}T02:44:21Z` },
+      { id: 'tx_demo_7203_buy', date: today, market: 'JP', symbol: '7203', name: 'Toyota', side: 'buy', quantity: 200, price: 2650, amount: 530000, currency: 'JPY', realizedPl: null, realizedPlTwd: null, reasonCat: 'recurring_buy', reversalOf: null, createdAt: `${today}T02:45:21Z` },
+    ];
+    return { portfolio, snapshot, history, transactions };
+  }
+
+  function normalizeGatekeeperVerdict(value) {
+    if (typeof value !== 'string') return 'minor_deviation';
+    const normalized = value.trim().toLowerCase();
+    return GATEKEEPER_VERDICTS.includes(normalized) ? normalized : 'minor_deviation';
+  }
+
+  function verdictLampClass(verdict) {
+    return 'is-' + normalizeGatekeeperVerdict(verdict);
+  }
+
+  function verdictLabelKey(verdict) {
+    const normalized = normalizeGatekeeperVerdict(verdict);
+    if (normalized === 'aligned') return 'portfolio.gkVerdictAligned';
+    if (normalized === 'severe_flaw') return 'portfolio.gkVerdictSevere';
+    return 'portfolio.gkVerdictMinor';
+  }
+
+  function gatekeeperStringList(value) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    for (const item of value) {
+      if (typeof item !== 'string') continue;
+      const text = item.trim();
+      if (text) out.push(text);
+    }
+    return out.slice(0, 20);
+  }
+
+  function normalizeGatekeeperReport(raw) {
+    const src = isRecord(raw) ? raw : {};
+    const rawFlags = isRecord(src.missingThesisFlags) ? src.missingThesisFlags : {};
+    return {
+      verdict: normalizeGatekeeperVerdict(src.verdict),
+      verdictSummary: typeof src.verdictSummary === 'string' ? src.verdictSummary.trim().slice(0, 500) : '',
+      missingThesisFlags: {
+        missingPortfolioGoal: rawFlags.missingPortfolioGoal === true,
+        missingTradeReasons: rawFlags.missingTradeReasons === true,
+        missingHoldingThesis: rawFlags.missingHoldingThesis === true,
+        missingInvalidationCondition: rawFlags.missingInvalidationCondition === true,
+        hasAnyMissing: rawFlags.hasAnyMissing === true,
+      },
+      missingDataNotes: gatekeeperStringList(src.missingDataNotes),
+      disciplineAndFlaws: gatekeeperStringList(src.disciplineAndFlaws),
+      financialsVsThesisGap: gatekeeperStringList(src.financialsVsThesisGap),
+      cached: src.cached === true,
+      fiscalPeriod: typeof src.fiscalPeriod === 'string' ? src.fiscalPeriod.trim() : '',
+      quantglassUsed: src.quantglassUsed === true,
+      isClosedPosition: src.isClosedPosition === true,
+      market: typeof src.market === 'string' ? src.market.trim().toUpperCase() : '',
+      symbol: typeof src.symbol === 'string' ? src.symbol.trim().toUpperCase() : '',
+      scope: src.scope === 'all' ? 'all' : 'instrument',
+      instrumentCount: Number.isFinite(Number(src.instrumentCount)) ? Number(src.instrumentCount) : 0,
+    };
+  }
+
+  function buildGatekeeperInstrumentList(portfolio, transactions) {
+    const seen = new Set();
+    const holdingsOut = [];
+    const holdings = portfolio && Array.isArray(portfolio.holdings) ? portfolio.holdings : [];
+    for (const h of holdings) {
+      if (!isRecord(h) || !MARKETS.includes(h.market)) continue;
+      const symbol = typeof h.symbol === 'string' ? h.symbol.trim().toUpperCase() : '';
+      if (!symbol) continue;
+      const key = quoteKey(h.market, symbol);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      holdingsOut.push({
+        key,
+        market: h.market,
+        symbol,
+        name: typeof h.name === 'string' ? h.name : '',
+        closed: !(Number(h.quantity) > 0),
+      });
+    }
+    const closedOnly = [];
+    const txs = Array.isArray(transactions) ? transactions : [];
+    for (const tx of txs) {
+      if (!isRecord(tx) || !MARKETS.includes(tx.market)) continue;
+      const symbol = typeof tx.symbol === 'string' ? tx.symbol.trim().toUpperCase() : '';
+      if (!symbol) continue;
+      const key = quoteKey(tx.market, symbol);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      closedOnly.push({
+        key,
+        market: tx.market,
+        symbol,
+        name: typeof tx.name === 'string' ? tx.name : '',
+        closed: true,
+      });
+    }
+    closedOnly.sort((a, b) => a.key.localeCompare(b.key));
+    return holdingsOut.concat(closedOnly);
+  }
+
+  function filterGatekeeperTransactions(transactions, market, symbol) {
+    const targetSymbol = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+    const indexed = (Array.isArray(transactions) ? transactions : [])
+      .map((row, idx) => ({ row, idx }))
+      .filter(({ row }) => isRecord(row)
+        && row.market === market
+        && (typeof row.symbol === 'string' ? row.symbol.trim().toUpperCase() : '') === targetSymbol);
+    indexed.sort((a, b) => {
+      const byDate = String(b.row.date || '').localeCompare(String(a.row.date || ''));
+      if (byDate) return byDate;
+      const byCreated = String(b.row.createdAt || '').localeCompare(String(a.row.createdAt || ''));
+      if (byCreated) return byCreated;
+      return b.idx - a.idx;
+    });
+    return indexed.map(({ row }) => ({ ...row }));
   }
 
   const api = {
@@ -791,6 +1470,9 @@
     quoteKey,
     toYahooSymbol,
     isValidIsoDate,
+    isValidIsoTimestamp,
+    normalizeInvestmentGoal,
+    normalizeHoldingThesis,
     taipeiDate,
     isQuoteStale,
     createManualQuote,
@@ -813,6 +1495,26 @@
     aggregateHistory,
     computeAnnualMatrix,
     createDemoData,
+    TX_REASON_CATS,
+    PORTFOLIO_GOAL_MAX_LEN,
+    HOLDING_THESIS_MAX_LEN,
+    round2,
+    isValidTransaction,
+    parseTransactions,
+    validateTransaction,
+    applyTransaction,
+    updateTransaction,
+    deleteTransaction,
+    createTransactionId,
+    findTransactionById,
+    GATEKEEPER_VERDICTS,
+    GK_ALL_KEY,
+    normalizeGatekeeperVerdict,
+    verdictLampClass,
+    verdictLabelKey,
+    normalizeGatekeeperReport,
+    buildGatekeeperInstrumentList,
+    filterGatekeeperTransactions,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
