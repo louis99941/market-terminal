@@ -1,8 +1,27 @@
 <!DOCTYPE html>
-<html lang="zh-Hant" data-theme="bloomberg" data-kdir="intl" data-kfill="solid">
+<html lang="zh-Hant" data-theme="bloomberg" data-kdir="intl" data-kfill="solid" data-fontsize="standard">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script>
+    // First-paint theme: resolve saved theme/kdir/kfill/fontsize before CSS
+    // paints, so a restored white theme never flashes the hardcoded dark
+    // bloomberg defaults. Mirrors app.js state init (qt_* localStorage keys);
+    // app.js re-applies the same values via applyThemeAttrs() at boot.
+    (function () {
+      try {
+        var r = document.documentElement;
+        var th = localStorage.getItem('qt_theme');
+        if (th) r.setAttribute('data-theme', th);
+        var kd = localStorage.getItem('qt_kdir');
+        if (kd) r.setAttribute('data-kdir', kd);
+        var kf = localStorage.getItem('qt_kfill');
+        if (kf) r.setAttribute('data-kfill', kf);
+        var fs = localStorage.getItem('qt_fontsize');
+        if (fs === 'large' || fs === 'standard') r.setAttribute('data-fontsize', fs);
+      } catch (e) { /* localStorage unavailable: keep hardcoded defaults */ }
+    })();
+  </script>
   <title data-i18n="app.title">跨資產決策終端</title>
   <meta name="description" id="metaDescription" content="本地優先跨資產量化投資決策工作站，整合總經情緒、K線估值、費波那契開倉試算、QuantGlass 多模型預測與四市場艙位再平衡。" />
   <meta name="keywords" content="quantitative trading, portfolio rebalance, lightweight-charts, 量化投資, 投資組合再平衡, 費波那契" />
@@ -70,6 +89,18 @@
         </div>
 
         <div class="terminal-controls">
+          <div class="topbar-clock-cluster mono" id="topbarClockCluster" aria-label="目前時間與最後更新時間" data-i18n-aria-label="topbar.clockClusterAria">
+            <span class="topbar-time-item" id="topbarNowWrap" title="目前本地時間" data-i18n-title="topbar.nowTimeTitle">
+              <span class="topbar-time-lbl" data-i18n="topbar.nowTimeLabel">時間</span>
+              <span class="topbar-time-val" id="topbarNowTime">--:--:--</span>
+            </span>
+            <span class="topbar-time-sep" aria-hidden="true">|</span>
+            <span class="topbar-time-item" id="topbarUpdatedWrap" title="資料最後更新時間" data-i18n-title="topbar.lastUpdatedTitle">
+              <span class="topbar-time-lbl" data-i18n="topbar.lastUpdatedLabel">最後更新</span>
+              <span class="topbar-time-val" id="topbarLastUpdated">--:--:--</span>
+            </span>
+          </div>
+
           <div class="nav-health-wrap" id="navHealthWrap" hidden>
             <button type="button" class="nav-health-pill mono" id="navHealthPill" aria-expanded="false" title="系統與資料狀態" data-i18n-title="topbar.healthTitle">
               <span class="nav-health-led" aria-hidden="true"></span>
@@ -88,22 +119,27 @@
           </div>
 
           <div class="ctrl-cluster">
-            <div class="btn-group" role="group" aria-label="終端閃爍模式" data-i18n-aria-label="topbar.bossGroupAria">
-              <button type="button" class="t-btn boss-mode-btn" id="btnBossMode" aria-pressed="false" title="咖啡廳模式: 讓介面閃爍看起來更像專業終端機，假裝頻繁報價，沒有實質的意義" data-i18n-title="topbar.bossModeTitle">
-                <svg class="sunglasses-icon" viewBox="0 0 24 12" width="16" height="10" aria-hidden="true">
-                  <path d="M1 3.2h22v1.6h-1.4l-.9 4.1a2.4 2.4 0 0 1-2.3 1.9h-3a2.4 2.4 0 0 1-2.3-1.8l-.6-2.4h-1l-.6 2.4a2.4 2.4 0 0 1-2.3 1.8h-3a2.4 2.4 0 0 1-2.3-1.9L2.4 4.8H1V3.2Z" fill="currentColor"/>
-                  <path d="M5.2 5.4l1.6 2.4M15.4 5.4l1.6 2.4" stroke="var(--bg-canvas)" stroke-width="1.1" stroke-linecap="round" opacity="0.65"/>
+            <div class="btn-group" role="group" aria-label="收合/展開跨資產列" data-i18n-aria-label="crossAsset.toggleTitle">
+              <button type="button" class="t-btn strip-toggle-btn" id="btnCrossAssetToggle" aria-expanded="true" aria-controls="crossAssetStrip" title="收合/展開跨資產列" data-i18n-title="crossAsset.toggleTitle" aria-label="收合/展開跨資產列" data-i18n-aria-label="crossAsset.toggleTitle">
+                <svg class="strip-toggle-icon" width="12" height="12" viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M4.5 12.5L10 7l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                <span class="boss-led" aria-hidden="true"></span>
               </button>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="cross-asset-strip">
+      <div class="cross-asset-strip" id="crossAssetStrip">
         <div class="strip-meta">
-          <span class="strip-title" data-i18n="crossAsset.title">跨資產</span>
+          <div class="strip-meta-head">
+            <span class="strip-title" data-i18n="crossAsset.title">跨資產</span>
+            <button type="button" class="strip-collapse-btn" id="btnCrossAssetCollapse" title="收合跨資產列" data-i18n-title="crossAsset.collapseTitle" aria-label="收合跨資產列" data-i18n-aria-label="crossAsset.collapseTitle">
+              <svg width="11" height="11" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M4.5 12.5L10 7l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
           <span class="strip-time mono" id="tsCrossAsset">--:--:--</span>
         </div>
         <nav class="ticker-grid" id="tickerStrip" aria-label="跨資產" data-i18n-aria-label="crossAsset.title"></nav>
@@ -139,6 +175,14 @@
               <circle cx="8" cy="15" r="2" fill="var(--bg-head)" stroke="currentColor" stroke-width="1.5"/>
             </svg>
           </button>
+          <button type="button" class="sb-rail-btn" data-sb-tab="backend" title="後端狀態" data-i18n-title="sidebar.backendTitle" aria-label="後端狀態" data-i18n-aria-label="sidebar.backendTitle">
+            <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="3" y="4" width="14" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+              <rect x="3" y="11" width="14" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+              <circle cx="6" cy="6.5" r="1" fill="currentColor"/>
+              <circle cx="6" cy="13.5" r="1" fill="currentColor"/>
+            </svg>
+          </button>
           <button type="button" class="sb-rail-btn" data-sb-tab="sources" title="報價週期與來源說明" data-i18n-title="sidebar.sourcesTitle">
             <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true">
               <ellipse cx="10" cy="5" rx="6" ry="2.3" fill="none" stroke="currentColor" stroke-width="1.4"/>
@@ -165,6 +209,12 @@
               <circle cx="6.8" cy="9.2" r="1" fill="currentColor"/>
               <circle cx="9.2" cy="6.6" r="1" fill="currentColor"/>
               <circle cx="12.5" cy="7.2" r="1" fill="currentColor"/>
+            </svg>
+          </button>
+          <button type="button" class="sb-rail-btn" id="btnSidebarLlm" data-sb-tab="llm" title="LLM 設定 (API 金鑰 / 模型)" data-i18n-title="sidebar.llmTitle" aria-label="LLM 設定" data-i18n-aria-label="sidebar.llmAria">
+            <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="6.5" cy="10" r="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M9.7 10h7.3M14 10v3M16.8 10v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
             </svg>
           </button>
           <div class="sb-rail-sep"></div>
@@ -200,6 +250,9 @@
                 <span data-i18n="watchlist.newsBtn">重大新聞</span>
                 <span class="wn-badge mono" id="watchlistNewsBadge" hidden>0</span>
                 <span class="wn-badge-dot" id="watchlistNewsDegradedDot" hidden aria-hidden="true"></span>
+              </button>
+              <button type="button" class="wf-btn-financials" id="btnWatchlistFinancials" title="財報" data-i18n-title="watchlist.financialsBtn" aria-label="自選股財報與 LLM 摘要" data-i18n-aria-label="watchlist.financialsAria">
+                <span data-i18n="watchlist.financialsBtn">財報</span>
               </button>
             </header>
             <div class="sb-watchlist-form">
@@ -255,7 +308,6 @@
               <div class="sb-block">
                 <div class="sb-block-title" data-i18n="models.enableModels">啟用模型（4 模型分組）</div>
                 <div class="sb-model-list" id="sbModelList"></div>
-              </div>
 
               <div class="sb-block" id="sbKronosSettingsBlock">
                 <div class="sb-block-title">Kronos 推論參數</div>
@@ -266,6 +318,7 @@
                   <button type="button" class="sb-btn" id="sbBtnResetKronosParams">恢復預設</button>
                 </div>
                 <div class="sb-status">設定儲存在伺服器 Docker Volume，重建容器後仍會保留。自動設定開啟時，手動參數會暫時停用。</div>
+              </div>
               </div>
 
               <div class="sb-block">
@@ -298,6 +351,20 @@
                     <option value="hv60" data-i18n="models.hv60">HV60 (近60日)</option>
                   </select>
                 </label>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 3: BACKEND STATUS -->
+          <section class="sb-panel" data-sb-panel="backend" hidden>
+            <header class="sb-head">
+              <span class="sb-title" data-i18n="backend.title">後端狀態</span>
+              <span class="sb-badge mono" id="sbBackendStateBadge" data-i18n="models.modUnchecked">未探測</span>
+            </header>
+            <div class="sb-scroll sb-pad">
+              <div class="sb-block">
+                <div class="sb-block-title" data-i18n="backend.modulesTitle">後端模組</div>
+                <div class="sb-mod-list" id="sbModList"></div>
               </div>
             </div>
           </section>
@@ -368,6 +435,15 @@
                   <button type="button" class="t-btn" data-theme-val="tradingview">TradingView</button>
                   <button type="button" class="t-btn" data-theme-val="binance">Binance</button>
                   <button type="button" class="t-btn" data-theme-val="ibkr">IBKR</button>
+                  <button type="button" class="t-btn" data-theme-val="white">白色</button>
+                </div>
+              </div>
+
+              <div class="sb-block">
+                <div class="sb-block-title" data-i18n="appearance.fontSize">字體大小</div>
+                <div class="btn-group sb-btn-grid" id="fontSizeSwitcher" role="group" aria-label="字體大小" data-i18n-aria-label="appearance.fontSize">
+                  <button type="button" class="t-btn active" data-fontsize-val="standard" data-i18n="appearance.fontStandard" aria-pressed="true">標準</button>
+                  <button type="button" class="t-btn" data-fontsize-val="large" data-i18n="appearance.fontLarge" aria-pressed="false">加大</button>
                 </div>
               </div>
 
@@ -390,12 +466,37 @@
                   <button type="button" class="t-btn" data-kfill-val="hollow" data-i18n="topbar.hollow">空心</button>
                 </div>
               </div>
+
+              <div class="sb-block">
+                <div class="sb-block-title" data-i18n="appearance.bossMode">咖啡廳模式</div>
+                <div class="btn-group sb-btn-grid sb-btn-grid-1" role="group" aria-label="終端閃爍模式" data-i18n-aria-label="topbar.bossGroupAria">
+                  <button type="button" class="t-btn boss-mode-btn" id="btnBossMode" aria-pressed="false" title="咖啡廳模式: 讓介面閃爍看起來更像專業終端機，假裝頻繁報價，沒有實質的意義" data-i18n-title="topbar.bossModeTitle">
+                    <svg class="sunglasses-icon" viewBox="0 0 24 12" width="16" height="10" aria-hidden="true">
+                      <path d="M1 3.2h22v1.6h-1.4l-.9 4.1a2.4 2.4 0 0 1-2.3 1.9h-3a2.4 2.4 0 0 1-2.3-1.8l-.6-2.4h-1l-.6 2.4a2.4 2.4 0 0 1-2.3 1.8h-3a2.4 2.4 0 0 1-2.3-1.9L2.4 4.8H1V3.2Z" fill="currentColor"/>
+                      <path d="M5.2 5.4l1.6 2.4M15.4 5.4l1.6 2.4" stroke="var(--bg-canvas)" stroke-width="1.1" stroke-linecap="round" opacity="0.65"/>
+                    </svg>
+                    <span data-i18n="appearance.bossMode">咖啡廳模式</span>
+                    <span class="boss-led" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
             </div>
+          </section>
+
+          <!-- TAB 5: LLM SETTINGS (standalone BYOK; shared by financials + gatekeeper) -->
+          <section class="sb-panel" data-sb-panel="llm" hidden>
+            <header class="sb-head">
+              <span class="sb-title" data-i18n="sidebar.llmPanelTitle">LLM 設定</span>
+              <span class="sb-badge mono">BYOK</span>
+            </header>
+            <div class="sb-scroll sb-pad" id="llmSettingsMount"></div>
           </section>
         </div>
       </aside>
 
       <aside class="wn-drawer" id="watchlistNewsDrawer" aria-label="自選股重大新聞" data-i18n-aria-label="watchlist.newsAria" hidden></aside>
+
+      <aside class="wf-drawer" id="watchlistFinancialsDrawer" aria-label="自選股財報與 LLM 摘要" data-i18n-aria-label="watchlist.financialsAria" hidden></aside>
 
       <!-- 4-COLUMN WORKSTATION GRID -->
       <main class="workstation-grid is-empty" id="workstationGrid">
@@ -863,6 +964,7 @@
   <script src="./portfolio-engine.js"></script>
   <script src="./portfolio-ui.js"></script>
   <script src="./watchlist-news.js"></script>
+  <script src="./watchlist-financials.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
