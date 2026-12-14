@@ -2,7 +2,7 @@
 
 [← 返回文件首頁](index.md)
 
-獨立記帳模組由前端計算引擎（`site/public/portfolio-engine.js`）、工作區介面（`site/public/portfolio-ui.js`）與後端帳本 API（`server.py`）組成，資料獨立儲存於專案根目錄 `portfolio_ledger.json`（格式範例見 `examples/portfolio_ledger.example.json`），不與瀏覽器主圖工作區狀態混用。
+獨立記帳模組由前端計算引擎（`site/public/portfolio-engine.js`）、工作區介面（`site/public/portfolio-ui.js`）、紀律守門人引擎（`discipline_gatekeeper.py`）與後端帳本 API（`server.py`）組成，資料獨立儲存於專案根目錄 `portfolio_ledger.json`（格式範例見 `examples/portfolio_ledger.example.json`），不與瀏覽器主圖工作區狀態混用。
 
 ---
 
@@ -17,7 +17,7 @@
 
 - **現金帳戶**：支援 `TWD`、`USD`、`JPY` 三幣別獨立餘額與 `targetCashWeightPct`（現金目標權重）。
 - **標的自動識別**：新增持股時透過 `GET /api/portfolio/resolve?symbol=<SYM>&market=<AUTO|TW|TWO|US|JP>` 自動解析市場別、Yahoo 代碼與最新參考價。
-- **手動覆寫報價**：每筆持股可選填 `manualPriceOverride`（含 `price` 與 `asOf` ISO 日期），用於停牌或特殊資產估值；超過 1 日未更新的報價將以 `isQuoteStale()` 標記警示（基準時區 `Asia/Taipei`）。
+- **K 線報價同步與手動覆寫**：總覽頁面透過 `syncQuotesFromKbarCache()` 同步主圖已載入之最新 K 線報價並沿用實際報價時間作為 `asOf`；每筆持股亦支援選填 `manualPriceOverride`（含 `price` 與 `asOf` ISO 日期），超過 1 日未更新的報價將以 `isQuoteStale()` 標記警示（基準時區 `Asia/Taipei`）。
 
 ---
 
@@ -32,8 +32,10 @@
   "portfolio": {
     "holdings": [],
     "cash": { "TWD": 0, "USD": 0, "JPY": 0 },
-    "targetCashWeightPct": 0
+    "targetCashWeightPct": 0,
+    "investmentGoal": { "strategy": "", "allocationPrinciples": "", "updatedAt": null }
   },
+  "transactions": [],
   "history": [],
   "quoteCache": { "quotes": [], "fx": null, "fetchedAt": null },
   "settings": {
@@ -55,6 +57,10 @@
 | `quantity` | `number` | 持有股數 |
 | `targetWeightPct` | `number` | 目標配置權重（%） |
 | `targetPrice` | `number \| null` | 選填目標價（用於計算距目標價空間） |
+| `longTermTargetPrice` | `number \| null` | 選填長期合理目標價（供紀律守門人估值對照） |
+| `thesis` | `string` | 選填核心持股理由（進場假設，上限 1,000 字元） |
+| `invalidationCondition` | `string` | 選填論點失效／出場條件（上限 1,000 字元） |
+| `thesisUpdatedAt` | `string \| null` | 持股理由最後更新時間戳 |
 | `manualPriceOverride` | `object \| null` | 手動報價覆寫 `{ price, asOf }` |
 
 ---
@@ -83,9 +89,9 @@
 
 ---
 
-## 4. 雙分頁決策工作台與每日淨值快照 (`history[]`)
+## 4. 四分頁決策工作台與每日淨值快照 (`history[]`)
 
-記帳工作區頂部提供 **`總覽 Overview`**（5 格 KPI、現金帳戶、持股明細與配置比較／再平衡雷達）與 **`快照與年度 Snapshots · 時光機`** 雙分頁：
+記帳工作區頂部提供四個分頁切換：**`總覽 Overview`**（5 格 KPI、現金帳戶、持股明細與配置比較／再平衡雷達）、**`交易明細 Transactions`**（逐筆買賣登錄、原因分類與安全沖正）、**`快照與年度 Snapshots · 時光機`** 以及 **`紀律守門人 Gatekeeper`**（組合投資目標與 LLM 審查）：
 
 ### 4.1 每日快照資料模型
 
@@ -104,3 +110,75 @@
 - **手動補登與刪除**：支援透過 **`+ 手動補登快照`** 表單補寫歷史日期的股票／現金／成本／備註（`createManualSnapshot`），並可於下方分頁紀錄表執行定位、設為基準 A 或刪除（`deleteDailySnapshot`）。
 
 前端同時於 `localStorage` 保留本地備份，並透過 `POST /api/portfolio` 同步持久化至 `portfolio_ledger.json`。
+
+---
+
+## 5. 交易明細帳務與安全沖正 (`transactions[]`)
+
+投資組合採用頂層 `transactions[]` 陣列作為帳務核心流水帳，集中記錄各市場買賣行為、操作原因與已實現損益，並與持倉成本及多幣別現金帳戶連動更新。
+
+### 5.1 資料結構與欄位定義
+
+每筆交易紀錄包含以下欄位（由 `portfolio-engine.js` 與 `server.py` `_sanitize_portfolio_transactions()` 嚴格校驗）：
+
+| 欄位名稱 | 型別 / 允許值 | 說明 |
+| :--- | :--- | :--- |
+| `id` | `string` | 交易唯一識別碼（格式 `tx_YYYYMMDDTHHMMSSZ_xxxxxx`），供編輯、刪除、沖正參照與 Gatekeeper 聚焦分析使用 |
+| `market` | `string` | 市場別識別（`TW` / `TWO` / `US` / `JP`），決定計價幣別與最小交易單位規則 |
+| `symbol` | `string` | 標的代碼 |
+| `side` | `'buy' \| 'sell'` | 買賣方向：買進（`buy`）或賣出（`sell`） |
+| `tradeDate` | `string` | 交易日期（ISO 日期格式），用於排序與日 K 線時間對齊 |
+| `quantity` | `number` | 交易數量，寫入與編輯時強制通過市場最小交易單位（lot-enforced）規則驗證 |
+| `price` | `number` | 成交單價（以該市場原幣別計價） |
+| `reasonCat` | `enum` | 交易動機分類，限定為 7 種標準枚舉值（詳見下表） |
+| `note` | `string` | 使用者補充之交易備註與當下情境說明 |
+| `realizedPl` | `number \| null` | 原幣別已實現損益（買進為 `null`，賣出及對應沖正結算時為有限數值） |
+| `realizedPlTwd` | `number \| null` | 換算為新台幣（`TWD`）之已實現損益 |
+| `isReversal` | `boolean` | 標記此筆紀錄是否為安全沖正分錄 |
+| `reversalOf` | `string \| null` | 當 `isReversal` 為 `true` 時，指向被沖正之原始交易 `id` |
+
+#### 交易動機分類 (`reasonCat`)
+
+| 枚舉值 | UI 標籤 | 說明 |
+| :--- | :--- | :--- |
+| `open_position` | 建立部位 | 初次建倉買進 |
+| `add_position` | 加碼 | 既有持倉加碼 |
+| `reduce_position` | 減碼 | 部分減碼或調節部位權重 |
+| `take_profit` | 停利 | 達標停利出場 |
+| `stop_loss` | 停損 | 觸及停損條件認賠出場 |
+| `recurring_buy` | 定期定額 | 定期定額或紀律性分批買進 |
+| `other` | 其他 | 其他交易原因（建議搭配 `note` 說明） |
+
+### 5.2 帳務連動、原位編輯與安全會計沖正
+
+- **持倉成本與多幣別現金自動同步**：新增、編輯、刪除或沖正任一筆 `transactions[]` 紀錄時，系統自動重算對應標的之持有股數與平均成本，並同步更新 `TWD` / `USD` / `JPY` 現金帳戶餘額（含現金不足與超賣防呆校驗）。
+- **原位編輯與刪除**：可直接修正未沖正交易的欄位或刪除誤建紀錄，完成後自動重算相關持倉與現金。
+- **安全會計沖正（Safe Accounting Reversal）**：針對已入帳且需保留歷史稽核軌跡的交易，可執行沖正產生反向對沖分錄（`isReversal: true`、`reversalOf` 指向原交易 `id`），在保留原始紀錄的前提下抵銷其對股數、成本、已實現損益與現金的影響；已存在沖正列的原交易會禁止再編輯。
+- **篩選與排序**：支援依 **標的**、**類型**（買／賣）、**原因分類** 與 **期間** 篩選，以及依 **交易日期** 或 **更動日期** 排序。
+
+---
+
+## 6. 投資目標與 LLM 紀律守門人 (Discipline Gatekeeper)
+
+紀律守門人（`discipline_gatekeeper.py`）結合組合投資方針、單一持倉論點與客觀市場數據，透過 BYOK LLM 進行事後紀律審查，檢視實際交易是否偏離既定計畫並核對最新財報與原投資假設間的落差。
+
+### 6.1 投資目標、持倉論點與審查範圍
+
+- **組合投資目標 (`portfolio.investmentGoal`)**：記錄 `strategy`（投資目標與核心紀律，上限 4,000 字元）與 `allocationPrinciples`（目標配置／標的原則，上限 4,000 字元）。
+- **共用側邊欄 BYOK 設定**：紀律守門人直接複用左側欄 **`LLM 設定`** 分頁（`#btnSidebarLlm`），不另存獨立金鑰。
+- **三種審查範圍（Scopes）**：
+
+| Scope | 審查對象與邊界 |
+| :--- | :--- |
+| `instrument` | 針對單一指定標的（含已清倉標的）之持股論點、交易紀錄與市場／財報資料進行審查 |
+| `focusTxId` | 鎖定單筆特定交易（依 `transactions[].id`），以該筆交易為核心並結合標的與組合脈絡覆盤 |
+| `all` | 全標的彙總審查：單次 LLM 呼叫打包最多 **25 檔**有效持股（`quantity > 0`，排除已清倉部位）與去重後的自選股清單 |
+
+### 6.2 交易上下文對齊與嚴格兩段式報告
+
+- **交易與 K 線對齊**：後端最多取用 **30 筆**交易（優先保留聚焦交易 `focusTxId`），依 `tradeDate` 對齊日 K 線，並組裝 `MA20` / `MA60` 偏離、52 週區間位階、費波那契開倉價、總經情緒快照、融資餘額，以及快取財報摘要／Reverse DCF 結果。
+- **QuantGlass 離線不替代原則**：當 QuantGlass 4 模型在線時納入 AI 預測；**若服務離線則嚴格省略該區塊，絕不以本地蒙地卡羅（MC）模擬替代**。
+- **嚴格兩段式客觀報告（無判決勝負標籤）**：強制僅輸出以下兩個區塊，不給主觀及格／不及格判定，將最終判斷交還投資人：
+  1. **`disciplineAndFlaws`**（交易紀律與執行觀察）：客觀比對交易執行、節奏、價位與 `investmentGoal`／交易動機的一致性與缺漏（沖正分錄僅視為帳務更正，不列為紀律缺失）。
+  2. **`financialsVsThesisGap`**（最新財報與原理由落差）：對照最新財報／Reverse DCF 與原投資論點或進場條件。
+- **SSE 串流與行程記憶體快取**：支援同步 `POST /api/portfolio/gatekeeper/review` 與串流 `POST /api/portfolio/gatekeeper/review/stream`（推播 `progress`、`heartbeat` 與 `result` 事件）；報告僅保存於處理序記憶體快取（`MAX_GATEKEEPER_CACHE_ENTRIES = 128`），絕不寫入磁碟。

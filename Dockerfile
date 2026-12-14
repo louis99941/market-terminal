@@ -2,7 +2,7 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY server.py watchlist_news.py ./
+COPY server.py watchlist_news.py watchlist_financials.py discipline_gatekeeper.py ./
 COPY site/public ./site/public
 RUN useradd --system --uid 10001 --create-home app  && mkdir -p /app/data  && chown -R app:app /app
 USER app
