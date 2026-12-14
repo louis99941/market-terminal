@@ -120,6 +120,50 @@ class TestBackendPBFundamentals(unittest.TestCase):
             self.assertAlmostEqual(res["priceToBook"], 2.75)
             self.assertAlmostEqual(res["bookValue"], 40.0)
 
+    def test_crumb_extracts_reverse_dcf_cashflow_and_signed_metrics(self) -> None:
+        yahoo_payload = {
+            "quoteSummary": {
+                "result": [
+                    {
+                        "summaryDetail": {
+                            "marketCap": {"raw": 250000000000.0},
+                            "beta": {"raw": 1.15},
+                            "currency": "USD",
+                        },
+                        "defaultKeyStatistics": {
+                            "sharesOutstanding": {"raw": 1000000000.0},
+                            "enterpriseValue": {"raw": 240000000000.0},
+                        },
+                        "financialData": {
+                            "currentPrice": {"raw": 250.0},
+                            "freeCashflow": {"raw": -125000000.0},
+                            "operatingCashflow": {"raw": 400000000.0},
+                            "totalRevenue": {"raw": 10000000000.0},
+                            "grossMargins": {"raw": 0.42},
+                            "operatingMargins": {"raw": -0.02},
+                            "returnOnEquity": {"raw": 0.18},
+                            "financialCurrency": "USD",
+                        },
+                    }
+                ]
+            }
+        }
+        fake_opener = mock.MagicMock()
+        fake_opener.open.return_value = _FakeHTTPResponse(yahoo_payload)
+
+        with mock.patch.object(
+            server,
+            "_get_yahoo_crumb_opener",
+            return_value=(fake_opener, "test-crumb"),
+        ):
+            res = server.fetch_fundamentals("AAPL")
+            self.assertAlmostEqual(res["marketCap"], 250000000000.0)
+            self.assertAlmostEqual(res["beta"], 1.15)
+            self.assertAlmostEqual(res["freeCashflow"], -125000000.0)
+            self.assertAlmostEqual(res["operatingMargins"], -0.02)
+            self.assertAlmostEqual(res["grossMargins"], 0.42)
+            self.assertEqual(res["currency"], "USD")
+
 
 class TestFrontendCalcPBValuation(unittest.TestCase):
     def _run_node_calc(self, bars: list[dict], opts: dict) -> dict:
