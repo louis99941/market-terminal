@@ -82,7 +82,6 @@ jobs:
             ghcr.io/louis99941/market-terminal:web-arm64
             ghcr.io/louis99941/market-terminal:docker-web
             ghcr.io/louis99941/market-terminal:web-arm64-latest
-            ghcr.io/louis99941/market-terminal:web-arm64-v1.0.${{ github.run_number }}
             ghcr.io/louis99941/market-terminal:web-arm64-sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -125,7 +124,6 @@ jobs:
           tags: |
             ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}
             ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}-latest
-            ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}-v1.0.${{ github.run_number }}
             ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}-sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
