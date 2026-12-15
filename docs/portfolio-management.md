@@ -158,27 +158,29 @@
 
 ---
 
-## 6. 投資目標與 LLM 紀律守門人 (Discipline Gatekeeper)
+## 6. 投資目標與 LLM 紀律守門人 (Discipline Gatekeeper v3)
 
-紀律守門人（`discipline_gatekeeper.py`）結合組合投資方針、單一持倉論點與客觀市場數據，透過 BYOK LLM 進行事後紀律審查，檢視實際交易是否偏離既定計畫並核對最新財報與原投資假設間的落差。
+紀律守門人（`discipline_gatekeeper.py`，`GATEKEEPER_SCHEMA_VERSION = "v3"`）定位為冷靜支援型的**投資目標與籌碼餘裕副駕駛（Co-pilot）**：結合組合投資方針、即時計算的現金與籌碼餘裕快照、單一持倉論點與客觀市場／財報數據，協助投資人對齊目標配置、盤點調整餘裕與優先處理事項，並檢視最新財報與原持股假設之間的落差。
 
-### 6.1 投資目標、持倉論點與審查範圍
+### 6.1 投資目標、低摩擦記帳與盤點範圍
 
-- **組合投資目標 (`portfolio.investmentGoal`)**：記錄 `strategy`（投資目標與核心紀律，上限 4,000 字元）與 `allocationPrinciples`（目標配置／標的原則，上限 4,000 字元）。
+- **組合投資目標 (`portfolio.investmentGoal`)**：記錄 `strategy`（投資目標與核心紀律，上限 4,000 字元）與 `allocationPrinciples`（目標配置／標的原則，上限 4,000 字元）；此欄位為選填，未填寫時僅顯示溫和選填提示，仍會依目前目標權重、現金水位與部位餘裕整理建議。
+- **低摩擦記帳原則**：留白或預設的交易原因（`reasonCat = "other"`／空白 `note`）與空白持股假設皆視為正常低摩擦記帳，系統不扣分也不責備（`extract_missing_thesis_flags()` 不將空白備註列為缺漏）。
 - **共用側邊欄 BYOK 設定**：紀律守門人直接複用左側欄 **`LLM 設定`** 分頁（`#btnSidebarLlm`），不另存獨立金鑰。
-- **三種審查範圍（Scopes）**：
+- **三種盤點範圍（Scopes）**：
 
-| Scope | 審查對象與邊界 |
+| Scope | 盤點對象與邊界 |
 | :--- | :--- |
-| `instrument` | 針對單一指定標的（含已清倉標的）之持股論點、交易紀錄與市場／財報資料進行審查 |
-| `focusTxId` | 鎖定單筆特定交易（依 `transactions[].id`），以該筆交易為核心並結合標的與組合脈絡覆盤 |
-| `all` | 全標的彙總審查：單次 LLM 呼叫打包最多 **25 檔**有效持股（`quantity > 0`，排除已清倉部位）與去重後的自選股清單 |
+| `instrument` | 針對單一指定標的（含已清倉標的）之目標對齊、持股論點、交易紀錄與市場／財報資料進行盤點 |
+| `focusTxId` | 鎖定單筆特定交易（依 `transactions[].id`），以該筆交易為核心並結合標的與整體籌碼餘裕脈絡檢視 |
+| `all` | 全標的彙總盤點：單次 LLM 呼叫打包最多 **25 檔**有效持股（`quantity > 0`，排除已清倉部位）與去重後的自選股清單 |
 
-### 6.2 交易上下文對齊與嚴格兩段式報告
+### 6.2 籌碼餘裕引擎、上下文對齊與兩段式副駕駛報告
 
+- **全組合籌碼與調整餘裕計算 (`compute_portfolio_headroom`)**：依最新市價／覆寫價／快取價與匯率計算 `portfolioHeadroom` 快照（並透過 `_portfolio_headroom_digest()` 納入快取鍵摘要確保變動即時失效快取），涵蓋各幣別現金緩衝與 `targetCashWeightPct` 偏離、`deployableExcessCashTwd`（可部署超額現金）、`unallocatedTargetWeightPct`（未配置目標空間）、`withinToleranceCount`（容忍區間內檔數），以及依 `gapThresholdPct` 與各市場最小交易單位 `marketMinimumShares`（`TW/TWO/US: 1`、`JP: 100`）試算之 `overweightTrimChips`（含 `unrealizedPlPct` 獲利緩衝與 `trimmableWholeShares`）與 `underweightAddRoom`（`addableWholeShares`）。Demo Mode 呼叫時亦透過 `demoLedger` 傳入 `quoteCache` 與 `settings`。
 - **交易與 K 線對齊**：後端最多取用 **30 筆**交易（優先保留聚焦交易 `focusTxId`），依 `tradeDate` 對齊日 K 線，並組裝 `MA20` / `MA60` 偏離、52 週區間位階、費波那契開倉價、總經情緒快照、融資餘額，以及快取財報摘要／Reverse DCF 結果。
 - **QuantGlass 離線不替代原則**：當 QuantGlass 4 模型在線時納入 AI 預測；**若服務離線則嚴格省略該區塊，絕不以本地蒙地卡羅（MC）模擬替代**。
-- **嚴格兩段式客觀報告（無判決勝負標籤）**：強制僅輸出以下兩個區塊，不給主觀及格／不及格判定，將最終判斷交還投資人：
-  1. **`disciplineAndFlaws`**（交易紀律與執行觀察）：客觀比對交易執行、節奏、價位與 `investmentGoal`／交易動機的一致性與缺漏（沖正分錄僅視為帳務更正，不列為紀律缺失）。
-  2. **`financialsVsThesisGap`**（最新財報與原理由落差）：對照最新財報／Reverse DCF 與原投資論點或進場條件。
+- **兩段式副駕駛報告（無勝負判決標籤）**：LLM 依合約輸出 `goalAndHeadroomPriorities` 與 `fundamentalsAndThesisCheck`，後端 `parse_gatekeeper_response()` 同時相容新舊鍵名並正規化回向後相容 API 欄位（`disciplineAndFlaws`、`financialsVsThesisGap`），於介面呈現為以下兩大客觀區塊（沖正分錄僅視為帳務更正，不列為操作缺失）：
+  1. **`目標對齊、手頭籌碼餘裕與優先建議`**（`disciplineAndFlaws`）：對齊 `investmentGoal` 與目標權重、盤點現金緩衝與超配／低配可調股數，並整理 1–2 項優先處理建議。
+  2. **`基本面估值與持股假設檢視`**（`financialsVsThesisGap`）：對照最新財報、Reverse DCF、估值位階與 QuantGlass 預測（僅在線時）與原持股假設／失效條件。
 - **SSE 串流與行程記憶體快取**：支援同步 `POST /api/portfolio/gatekeeper/review` 與串流 `POST /api/portfolio/gatekeeper/review/stream`（推播 `progress`、`heartbeat` 與 `result` 事件）；報告僅保存於處理序記憶體快取（`MAX_GATEKEEPER_CACHE_ENTRIES = 128`），絕不寫入磁碟。
