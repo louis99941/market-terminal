@@ -1086,7 +1086,7 @@
     const gk = state.gatekeeper;
     const statusTextEl = c.querySelector('#pfGkStatusText');
     if (statusTextEl) {
-      statusTextEl.textContent = gk.progressMessage || t('portfolio.gkReviewing', undefined, '審查中…（連線後端串流進度）');
+      statusTextEl.textContent = gk.progressMessage || t('portfolio.gkReviewing', undefined, '盤點中…（連線後端串流進度）');
     }
     const elapsedEl = c.querySelector('#pfGkElapsed');
     if (elapsedEl) {
@@ -1110,7 +1110,7 @@
     const symbol = parts.slice(1).join(':') || '';
     if (!isAllScope && (!market || !symbol)) {
       state.gatekeeper.errorKind = 'failed';
-      state.gatekeeper.errorText = t('portfolio.gkSelectInstrumentFirst', undefined, '請先選擇審查標的');
+      state.gatekeeper.errorText = t('portfolio.gkSelectInstrumentFirst', undefined, '請先選擇盤點範圍');
       render();
       return;
     }
@@ -1124,13 +1124,13 @@
     const gateway = global.QuantData;
     if (!gateway || typeof gateway.fetchDisciplineGatekeeperReview !== 'function') {
       state.gatekeeper.errorKind = 'failed';
-      state.gatekeeper.errorText = t('portfolio.gkReviewFailed', undefined, '紀律審查失敗') + ': QuantData unavailable';
+      state.gatekeeper.errorText = t('portfolio.gkReviewFailed', undefined, '守門人盤點失敗') + ': QuantData unavailable';
       render();
       return;
     }
     stopGatekeeperProgressTimer();
     const seq = ++state.gatekeeper.seq;
-    const initialMsg = t('portfolio.gkStreamConnecting', undefined, '正在連線至後端並初始化審查…');
+    const initialMsg = t('portfolio.gkStreamConnecting', undefined, '正在連線至後端並彙整帳本籌碼…');
     state.gatekeeper.loading = true;
     state.gatekeeper.errorKind = '';
     state.gatekeeper.errorText = '';
@@ -1188,7 +1188,12 @@
     };
     if (state.mode === 'demo') {
       const demoData = activeData();
-      payload.demoLedger = { portfolio: demoData.portfolio, transactions: demoData.transactions };
+      payload.demoLedger = {
+        portfolio: demoData.portfolio,
+        transactions: demoData.transactions,
+        quoteCache: demoData.snapshot,
+        settings: demoData.settings,
+      };
     }
     const result = await gateway.fetchDisciplineGatekeeperReview(payload);
     if (seq !== state.gatekeeper.seq) return;
@@ -1202,7 +1207,7 @@
     } else {
       state.gatekeeper.result = null;
       state.gatekeeper.errorKind = 'failed';
-      state.gatekeeper.errorText = result && result.error ? String(result.error) : t('portfolio.gkReviewFailed', undefined, '紀律審查失敗');
+      state.gatekeeper.errorText = result && result.error ? String(result.error) : t('portfolio.gkReviewFailed', undefined, '守門人盤點失敗');
     }
     render();
   }
@@ -2578,8 +2583,8 @@
       const financialsItems = rep.financialsVsThesisGap.length
         ? rep.financialsVsThesisGap.map((bullet) => `<li>${escapeHtml(bullet)}</li>`).join('')
         : `<li>${escapeHtml(t('portfolio.gkNoData', undefined, '無資料'))}</li>`;
-      const missingThesisHtml = rep.missingThesisFlags.hasAnyMissing
-        ? `<div class="pf-gk-missing-thesis" id="pfGkMissingThesis"><div class="pf-gk-missing-title">${escapeHtml(t('portfolio.gkMissingThesisTitle', undefined, '缺少基準論點，建議補填'))}</div>${rep.missingThesisFlags.missingPortfolioGoal ? `<div>${escapeHtml(t('portfolio.gkMissingPortfolioGoal', undefined, '尚未填寫投資目標與核心紀律'))}</div>` : ''}${rep.missingThesisFlags.missingTradeReasons ? `<div>${escapeHtml(t('portfolio.gkMissingTradeReasons', undefined, '該標的交易明細皆尚未填寫操作原因或備註'))}</div>` : ''}</div>`
+      const missingThesisHtml = rep.missingThesisFlags.missingPortfolioGoal
+        ? `<div class="pf-gk-missing-thesis" id="pfGkMissingThesis"><div class="pf-gk-missing-title">${escapeHtml(t('portfolio.gkMissingThesisTitle', undefined, '尚未填寫全組合投資目標（選填）'))}</div><div>${escapeHtml(t('portfolio.gkMissingPortfolioGoal', undefined, '可於上方補充投資目標與配置原則；未填寫時將直接依目前目標比例、現金水位與部位餘裕整理建議。'))}</div></div>`
         : '';
       const missingDataHtml = rep.missingDataNotes.length
         ? `<div class="pf-gk-missing-data mono" id="pfGkMissingData"><span class="pf-gk-missing-title">${escapeHtml(t('portfolio.gkMissingDataTitle', undefined, '缺料提示'))}</span> ${rep.missingDataNotes.map((code) => escapeHtml(gatekeeperMissingDataText(code))).join(' · ')}</div>`
@@ -2589,20 +2594,20 @@
         : '';
       reportHtml = metaBarHtml
         + missingThesisHtml + missingDataHtml
-        + `<section class="pf-gk-section"><h3 class="pf-gk-section-title">${escapeHtml(t('portfolio.gkSectionDiscipline', undefined, '交易紀律與執行觀察'))}</h3><ul class="pf-gk-bullet-list" id="pfGkDisciplineList">${disciplineItems}</ul></section>`
-        + `<section class="pf-gk-section"><h3 class="pf-gk-section-title">${escapeHtml(t('portfolio.gkSectionFinancialsGap', undefined, '最新財報與原理由落差'))}</h3><ul class="pf-gk-bullet-list" id="pfGkFinancialsList">${financialsItems}</ul></section>`;
+        + `<section class="pf-gk-section"><h3 class="pf-gk-section-title">${escapeHtml(t('portfolio.gkSectionDiscipline', undefined, '目標對齊、手頭籌碼餘裕與優先建議'))}</h3><ul class="pf-gk-bullet-list" id="pfGkDisciplineList">${disciplineItems}</ul></section>`
+        + `<section class="pf-gk-section"><h3 class="pf-gk-section-title">${escapeHtml(t('portfolio.gkSectionFinancialsGap', undefined, '基本面估值與持股假設檢視'))}</h3><ul class="pf-gk-bullet-list" id="pfGkFinancialsList">${financialsItems}</ul></section>`;
     } else if (gk.loading) {
       reportHtml = '';
     } else if (gk.errorKind === 'failed') {
-      reportHtml = `<div class="pf-gk-error-card" id="pfGkError"><span id="pfGkErrorText">${escapeHtml(gk.errorText || t('portfolio.gkReviewFailed', undefined, '紀律審查失敗'))}</span><button type="button" class="t-btn" id="pfGkRetryBtn">${escapeHtml(t('portfolio.gkRetry', undefined, '重試'))}</button></div>`;
+      reportHtml = `<div class="pf-gk-error-card" id="pfGkError"><span id="pfGkErrorText">${escapeHtml(gk.errorText || t('portfolio.gkReviewFailed', undefined, '守門人盤點失敗'))}</span><button type="button" class="t-btn" id="pfGkRetryBtn">${escapeHtml(t('portfolio.gkRetry', undefined, '重試'))}</button></div>`;
     } else if (gk.errorKind === 'no_key' || !hasKey) {
-      reportHtml = `<div class="pf-gk-no-key-card" id="pfGkNoKey"><div class="pf-gk-no-key-title">${escapeHtml(t('portfolio.gkNoKeyTitle', undefined, '尚未設定 API 金鑰'))}</div><div>${escapeHtml(t('portfolio.gkNoKeyHint', undefined, '在左下角「LLM 設定」填入 API 金鑰後即可啟動守門人審查。'))}</div><button type="button" class="t-btn primary" id="pfGkOpenSettingsBtn">${escapeHtml(t('portfolio.gkOpenSettings', undefined, '前往 LLM 設定'))}</button></div>`;
+      reportHtml = `<div class="pf-gk-no-key-card" id="pfGkNoKey"><div class="pf-gk-no-key-title">${escapeHtml(t('portfolio.gkNoKeyTitle', undefined, '尚未設定 API 金鑰'))}</div><div>${escapeHtml(t('portfolio.gkNoKeyHint', undefined, '在左下角「LLM 設定」填入 API 金鑰後即可啟動守門人盤點。'))}</div><button type="button" class="t-btn primary" id="pfGkOpenSettingsBtn">${escapeHtml(t('portfolio.gkOpenSettings', undefined, '前往 LLM 設定'))}</button></div>`;
     } else {
-      reportHtml = `<div class="pf-gk-idle mono" id="pfGkIdle">${escapeHtml(t('portfolio.gkIdleHint', undefined, '選擇標的後按「啟動紀律審查」，由 LLM 依交易紀律與財報落差進行事後審查。'))}</div>`;
+      reportHtml = `<div class="pf-gk-idle mono" id="pfGkIdle">${escapeHtml(t('portfolio.gkIdleHint', undefined, '選擇標的（或全標的）後按「盤點籌碼與優先建議」，協助對照投資目標、盤點現金與部位調整餘裕，並整理優先處理順序以降低看盤負擔。'))}</div>`;
     }
     const skeletonHtml = gk.loading ? `<div class="pf-gk-skeleton" id="pfGkSkeleton">${'<div class="pf-gk-skeleton-line"></div>'.repeat(2)}</div>` : '';
     const statusHtml = gk.loading
-      ? `<div class="pf-gk-status mono is-loading" id="pfGkStatus" role="status"><span class="pf-gk-live-dot" aria-hidden="true"></span><span class="pf-gk-status-text" id="pfGkStatusText">${escapeHtml(gk.progressMessage || t('portfolio.gkReviewing', undefined, '審查中…（連線後端串流進度）'))}</span><span class="pf-gk-elapsed" id="pfGkElapsed">${escapeHtml(buildGatekeeperElapsedText(gk))}</span></div>`
+      ? `<div class="pf-gk-status mono is-loading" id="pfGkStatus" role="status"><span class="pf-gk-live-dot" aria-hidden="true"></span><span class="pf-gk-status-text" id="pfGkStatusText">${escapeHtml(gk.progressMessage || t('portfolio.gkReviewing', undefined, '盤點中…（連線後端串流進度）'))}</span><span class="pf-gk-elapsed" id="pfGkElapsed">${escapeHtml(buildGatekeeperElapsedText(gk))}</span></div>`
         + `<div class="pf-gk-stream-log mono" id="pfGkStreamLog" aria-live="polite">${renderGatekeeperStreamLinesHtml(gk.progressLines)}</div>`
       : `<div class="pf-gk-status mono" id="pfGkStatus" role="status"></div>`;
     return `
@@ -2616,11 +2621,11 @@
         </form>
       </section>
       <section class="pane pf-panel pf-gk-review-panel">
-        <div class="pane-head"><div class="head-left"><h2 class="pane-title">${escapeHtml(t('portfolio.gkReviewSectionTitle', undefined, '標的紀律審查'))}</h2></div></div>
+        <div class="pane-head"><div class="head-left"><h2 class="pane-title">${escapeHtml(t('portfolio.gkReviewSectionTitle', undefined, '目標對齊與籌碼餘裕盤點'))}</h2></div></div>
         <div class="pf-gk-controls">
-          <label class="pf-field"><span>${escapeHtml(t('portfolio.gkSymbolLabel', undefined, '審查標的'))}</span><select id="pfGkSymbolSelect" class="pf-select mono" ${instruments.length ? '' : 'disabled'}>${instrumentOpts}</select></label>
-          <label class="pf-field"><span>${escapeHtml(t('portfolio.gkFocusTxLabel', undefined, '聚焦交易（選填）'))}</span><select id="pfGkFocusTxSelect" class="pf-select mono" ${nowAllScope ? 'disabled' : ''}>${focusOptsFirst}${focusOpts}</select></label>
-          <div class="pf-gk-actions"><button type="button" class="t-btn primary" id="pfGkRunBtn" ${runDisabled}>${escapeHtml(t('portfolio.gkRunReview', undefined, '啟動紀律審查'))}</button><button type="button" class="t-btn" id="pfGkRerunBtn" ${runDisabled}>${escapeHtml(t('portfolio.gkRerunReview', undefined, '重新審查'))}</button></div>
+          <label class="pf-field"><span>${escapeHtml(t('portfolio.gkSymbolLabel', undefined, '盤點範圍'))}</span><select id="pfGkSymbolSelect" class="pf-select mono" ${instruments.length ? '' : 'disabled'}>${instrumentOpts}</select></label>
+          <label class="pf-field"><span>${escapeHtml(t('portfolio.gkFocusTxLabel', undefined, '聚焦單筆紀錄（選填）'))}</span><select id="pfGkFocusTxSelect" class="pf-select mono" ${nowAllScope ? 'disabled' : ''}>${focusOptsFirst}${focusOpts}</select></label>
+          <div class="pf-gk-actions"><button type="button" class="t-btn primary" id="pfGkRunBtn" ${runDisabled}>${escapeHtml(t('portfolio.gkRunReview', undefined, '盤點籌碼與優先建議'))}</button><button type="button" class="t-btn" id="pfGkRerunBtn" ${runDisabled}>${escapeHtml(t('portfolio.gkRerunReview', undefined, '重新盤點'))}</button></div>
         </div>
         ${statusHtml}
         ${skeletonHtml}
