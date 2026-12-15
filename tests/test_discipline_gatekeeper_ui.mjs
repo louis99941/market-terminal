@@ -300,3 +300,13 @@ test('gatekeeper SSE progress streaming contract (data.js, portfolio-ui.js, CSS,
     assert.ok(portfolio.gkStreamHeartbeat.includes('{elapsed}'), `${name}.gkStreamHeartbeat`);
   }
 });
+
+test('demoLedger forwards quoteCache and settings and UI never nags on blank trade notes', () => {
+  const runReviewStart = uiSource.indexOf('async function runGatekeeperReview(');
+  const runReviewEnd = uiSource.indexOf('async function refreshMarketQuotes(');
+  assert.ok(runReviewStart >= 0 && runReviewEnd > runReviewStart);
+  const runReviewSlice = uiSource.slice(runReviewStart, runReviewEnd);
+  assert.ok(runReviewSlice.includes('quoteCache: demoData.snapshot'));
+  assert.ok(runReviewSlice.includes('settings: demoData.settings'));
+  assert.ok(!gatekeeperSlice.includes('missingTradeReasons'));
+});
