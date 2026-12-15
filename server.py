@@ -3131,10 +3131,29 @@ def _build_fundamentals_response(
     return payload
 
 
+def _is_non_fundamental_asset(ysym: str) -> bool:
+    """Return True for Yahoo chart instruments that do not publish company fundamentals.
+
+    ETF/index/fund symbols (for example 0050.TW) are valid tradable instruments,
+    but Yahoo quoteSummary often has no company financialData for them. Inspect
+    chart metadata, which is commonly already cached by quote/chart requests.
+    Network/metadata failures must not block the normal fundamentals fallback.
+    """
+    try:
+        chart = fetch_yahoo_chart(ysym, "1d", "5d")
+        meta = chart.get("meta") or {}
+        instrument_type = str(
+            meta.get("instrumentType") or meta.get("quoteType") or ""
+        ).strip().upper()
+        return instrument_type in {"ETF", "MUTUALFUND", "MONEYMARKET", "INDEX"}
+    except Exception:
+        return False
+
+
 def fetch_fundamentals(symbol: str) -> dict:
     ysym = resolve_yahoo(symbol)
     sym = ysym.strip().upper()
-    if _is_non_analyst_symbol(sym):
+    if _is_non_analyst_symbol(sym) or _is_non_fundamental_asset(sym):
         return _build_fundamentals_response(symbol, ysym, None, "none")
     now = time.monotonic()
     with _fundamentals_lock:
