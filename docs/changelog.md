@@ -6,6 +6,16 @@
 
 ---
 
+## [2026-12-15]
+
+### Added（新增）
+- **守門人全組合籌碼餘裕計算引擎（`compute_portfolio_headroom`）**：`discipline_gatekeeper.py` 新增 `compute_portfolio_headroom()` 與 `_portfolio_headroom_digest()`（納入快取鍵摘要），依帳本與即時報價計算多幣別現金緩衝、`deployableExcessCashTwd`、`unallocatedTargetWeightPct`、`withinToleranceCount`，以及遵循 `gapThresholdPct` 與 `marketMinimumShares`（`TW/TWO/US: 1`、`JP: 100`）之 `overweightTrimChips`（含 `unrealizedPlPct` 與 `trimmableWholeShares`）與 `underweightAddRoom`（`addableWholeShares`）。
+
+### Changed（調整）
+- **LLM 紀律守門人升級至 `v3`（目標對齊與籌碼餘裕副駕駛）**：`GATEKEEPER_SCHEMA_VERSION` 升至 `v3`，改為支援型副駕駛提示詞（`goalAndHeadroomPriorities` / `fundamentalsAndThesisCheck`，經 `parse_gatekeeper_response()` 相容正規化為 API 欄位 `disciplineAndFlaws` / `financialsVsThesisGap`）；`portfolio-ui.js` 與四語系字典同步更新文案為「目標對齊與籌碼餘裕盤點」、「目標對齊、手頭籌碼餘裕與優先建議」與「基本面估值與持股假設檢視」，不懲罰留白交易備註與持股假設（僅缺少 `portfolio.investmentGoal` 時顯示選填溫和提示），並於 Demo Mode 傳入 `quoteCache` 與 `settings` 至 `demoLedger`。
+
+---
+
 ## [2026-12-13]
 
 ### Added（新增）

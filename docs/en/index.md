@@ -43,7 +43,7 @@ Zero-dependency **Python Stdlib Core × TradingView Lightweight Charts**｜Integ
 
     ---
 
-    Unified TWD accounting across `TW`, `TWO`, `US`, and `JP` (100-share lot aware) across 4 tabs (**Overview**, **Transactions Ledger** with safe reversal, **Snapshots Time-Machine**, and streaming **LLM Discipline Gatekeeper**).
+    Unified TWD accounting across `TW`, `TWO`, `US`, and `JP` (100-share lot aware) across 4 tabs (**Overview**, **Transactions Ledger** with safe reversal, **Snapshots Time-Machine**, and streaming **LLM Discipline Gatekeeper v3** goal & headroom co-pilot).
 
     [:octicons-arrow-right-24: Portfolio & Rebalance](../portfolio-management.md)
 
@@ -101,7 +101,7 @@ flowchart LR
     A["1. Macro & Cross-Asset Scan<br/>Sentiment, Rates, FX, AI"] --> B["2. Dual K-Lines & Indicators<br/>MA / SR-VP / PE / PB / Margin"]
     B --> C["3. Fib Entry & Forecast Cone<br/>Entry Levels + AI / MC"]
     C --> D["4. Watchlist News & Financials<br/>Filings / Reverse DCF / 5Y Model"]
-    D --> E["5. 4-Tab Portfolio & Gatekeeper<br/>Transactions / Rebalance / Audit"]
+    D --> E["5. 4-Tab Portfolio & Gatekeeper v3<br/>Transactions / Rebalance / Headroom"]
 ```
 
 ---
@@ -179,7 +179,7 @@ Click tabs to preview all 4 operational walkthroughs (open the full hub at [Vide
 | [Video Walkthroughs (EN)](video-walkthroughs.md) | 4 short feature videos + full end-to-end walkthrough MP4 |
 | [UI, i18n &amp; Customization](../i18n-and-interface.md) | Zero-dep 4-language runtime, 5 themes (incl. Pure White), Large Font, `LLM` / `Backend` tabs &amp; SEO |
 | [Forecast &amp; Entry Engine](../forecast-engine.md) | QuantGlass 4-model SSE streaming, local GBM Monte Carlo, and Fibonacci entry |
-| [Portfolio &amp; Rebalance](../portfolio-management.md) | 4-tab ledger, `transactions[]` with safe reversal, time-machine, and streaming Discipline Gatekeeper |
+| [Portfolio &amp; Rebalance](../portfolio-management.md) | 4-tab ledger, `transactions[]` with safe reversal, time-machine, and streaming Discipline Gatekeeper v3 (headroom co-pilot) |
 | [Watchlist Major News](../watchlist-news.md) | RSS aggregation, deduplication, event tags, translation, and degradation |
 | [Watchlist Financials &amp; Valuation](../watchlist-financials.md) | 4-market filings, Reverse DCF, 5-Year Expectation Model (`v3`), and BYOK LLM summary |
 | [Charting &amp; Indicators](../charting-and-indicators.md) | Lightweight Charts dual-pane setup, Pine-style overlays (`PE`/`PB`/`Margin`), and drawing tools |

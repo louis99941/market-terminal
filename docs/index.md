@@ -28,7 +28,7 @@ flowchart LR
     A["1. 總經與跨資產掃描<br/>Macro & Cross-Asset"] --> B["2. 雙欄 K 線與量化指標<br/>MA / SR-VP / PE / PB / 融資"]
     B --> C["3. 開倉價與機率預測<br/>Fib 買點 + AI / MC 扇形區間"]
     C --> D["4. 自選股新聞與財報估值<br/>重大新聞 / Reverse DCF / 5Y 模型"]
-    D --> E["5. 四分頁記帳與紀律審查<br/>交易明細 / 再平衡 / 時光機 / 守門人"]
+    D --> E["5. 四分頁記帳與紀律守門人 v3<br/>交易明細 / 再平衡 / 籌碼餘裕盤點"]
 ```
 
 ---
@@ -49,7 +49,7 @@ flowchart LR
 
     ---
 
-    原生支援 `TW / TWO / US / JP` 四分頁工作區（總覽、交易明細與安全沖正、時光機與跨年度熱力矩陣、串流式 **LLM 紀律守門人 Gatekeeper**），統一台幣計價與整股再平衡試算（附 Demo Mode 沙盒）。
+    原生支援 `TW / TWO / US / JP` 四分頁工作區（總覽、交易明細與安全沖正、時光機與跨年度熱力矩陣、串流式 **LLM 紀律守門人 v3** 籌碼餘裕盤點），統一台幣計價與整股再平衡試算（附 Demo Mode 沙盒）。
 
     [:octicons-arrow-right-24: 多市場獨立記帳與再平衡](portfolio-management.md)
 
@@ -186,7 +186,7 @@ flowchart LR
 | [操作影片導覽](video-walkthroughs.md) | 4 段短片拆解與完整綜合操作流程 MP4（[English](en/video-walkthroughs.md)） |
 | [多語系與介面客製化](i18n-and-interface.md) | 4 語系零依賴架構、5 套金融主題（含純白）、加大字體、浮層左側欄、`LLM`／`後端狀態` 與 SEO 設定 |
 | [預測引擎與開倉模型](forecast-engine.md) | QuantGlass Gateway / Worker 架構、4 模型規格、SSE 串流、本地 GBM 蒙地卡羅與斐波那契開倉邏輯 |
-| [多市場獨立記帳與再平衡](portfolio-management.md) | 4 分頁工作台、帳本 Schema、交易明細與安全沖正、跨市場再平衡、時光機熱力矩陣與 **LLM 紀律守門人** |
+| [多市場獨立記帳與再平衡](portfolio-management.md) | 4 分頁工作台、交易明細與安全沖正、跨市場再平衡、時光機熱力矩陣與 **LLM 紀律守門人 v3（籌碼餘裕盤點）** |
 | [自選股重大新聞](watchlist-news.md) | Yahoo Finance / Google News 彙整、跨來源去重、市場與重大事件篩選、繁中翻譯、快取及來源降級 |
 | [自選股財報與估值模型](watchlist-financials.md) | 美／台／日官方財報、Reverse DCF 隱含成長、5 年預期報酬模型（`v3`）與 BYOK LLM 四段式摘要 |
 | [圖表系統與技術指標](charting-and-indicators.md) | Lightweight Charts 雙欄與十字線連動、內建指標與 Pine 風格疊加層（LIQ / SR/VP / SMV / PE / PB / 融資）、繪圖工具與外觀設定 |

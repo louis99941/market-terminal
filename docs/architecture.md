@@ -26,7 +26,7 @@ flowchart TB
         PROXY["Yahoo / Google News / SEC / MOPS / TDnet / FinMind / FINRA / 財政部 / CNN 代理"]
         NEWS["watchlist_news.py (新聞彙整 / 去重 / 記憶體快取)"]
         FIN["watchlist_financials.py (財報 / Reverse DCF / 5Y模型)"]
-        GK["discipline_gatekeeper.py (交易對齊 / 紀律審查)"]
+        GK["discipline_gatekeeper.py (交易對齊 / 籌碼餘裕盤點 v3)"]
         FIB["compute_fib_entry_local()"]
         PERSIST["JSON 持久化 (watchlist / portfolio_ledger / saved_state)"]
     end
@@ -63,7 +63,7 @@ market-terminal/
 ├── server.py                         # 零依賴主伺服器（靜態檔案 + API 代理 + 子程序管理）
 ├── watchlist_news.py                 # 自選股新聞彙整、去重、事件分類、翻譯與記憶體快取
 ├── watchlist_financials.py           # 四市場財報爬取、Reverse DCF / 5 年預期模型與 LLM 摘要
-├── discipline_gatekeeper.py          # 投資紀律守門人（交易-K線對齊、多來源上下文與 SSE 審查）
+├── discipline_gatekeeper.py          # 投資紀律守門人 v3（交易-K線對齊、籌碼餘裕計算與 SSE 盤點）
 ├── robots.txt / sitemap.xml          # 搜尋引擎索引與四語系 hreflang Sitemap
 ├── start.bat / start.sh              # Mode A：純終端一鍵啟動腳本
 ├── start_models.bat / start_models.sh # Mode B：終端 + 4 模型 AI 引擎一鍵啟動腳本
@@ -94,7 +94,7 @@ market-terminal/
 │   ├── test_watchlist_financials_ui.mjs # 財報抽屜與 5Y 模型前綴純邏輯測試
 │   ├── test_portfolio_transactions.py / _ui.mjs # 交易明細帳務與安全沖正測試
 │   ├── test_portfolio_goals_thesis.py / _ui.mjs # 組合目標與持股論點驗證測試
-│   ├── test_discipline_gatekeeper.py / _ui.mjs  # 紀律守門人契約、SSE 與全標的測試
+│   ├── test_discipline_gatekeeper.py / _ui.mjs  # 紀律守門人 v3 籌碼餘裕、SSE 與全標的測試
 │   └── verify_ui.js                  # HTML / JS / CSS 接線驗證
 ├── forecast_engine/                  # 可選 QuantGlass 4 模型引擎
 │   ├── gateway/                      # FastAPI Gateway (:8000)
