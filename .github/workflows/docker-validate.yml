@@ -83,10 +83,8 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: |
-            ghcr.io/louis99941/market-terminal:web-arm64
-            ghcr.io/louis99941/market-terminal:docker-web
-            ghcr.io/louis99941/market-terminal:web-arm64-latest
-            ghcr.io/louis99941/market-terminal:web-arm64-sha-${{ github.sha }}
+            ghcr.io/louis99941/market-terminal:web-latest
+            ghcr.io/louis99941/market-terminal:web-sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -103,10 +101,10 @@ jobs:
         include:
           - component: gateway
             dockerfile: Dockerfile.gateway
-            image_tag: gateway-arm64
+            image_tag: gateway
           - component: kronos
             dockerfile: Dockerfile.kronos
-            image_tag: kronos-cpu-arm64
+            image_tag: kronos
     steps:
       - uses: actions/checkout@v4
       - name: Set up QEMU
@@ -126,7 +124,6 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: |
-            ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}
             ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}-latest
             ghcr.io/louis99941/market-terminal:${{ matrix.image_tag }}-sha-${{ github.sha }}
           labels: |
