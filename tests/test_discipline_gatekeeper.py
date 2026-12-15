@@ -229,7 +229,7 @@ class DisciplineGatekeeperTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["missingThesisFlags"]["hasAnyMissing"])
         self.assertTrue(result["missingThesisFlags"]["missingPortfolioGoal"])
-        self.assertTrue(result["missingThesisFlags"]["missingTradeReasons"])
+        self.assertFalse(result["missingThesisFlags"]["missingTradeReasons"])
         self.assertFalse(result["missingThesisFlags"]["missingHoldingThesis"])
         self.assertTrue(result["disciplineAndFlaws"])
         self.assertTrue(result["financialsVsThesisGap"])
@@ -452,6 +452,7 @@ class DisciplineGatekeeperTests(unittest.TestCase):
             "focusTxId": None,
             "isClosedPosition": False,
             "investmentGoal": {"strategy": "s", "allocationPrinciples": "a", "updatedAt": None},
+            "portfolioHeadroom": {"valuationComplete": True, "cashNative": {"TWD": 1000}},
             "holdingThesis": {"thesis": "t"},
             "missingThesisFlags": {"hasAnyMissing": False},
             "alignedTransactions": [],
@@ -468,6 +469,7 @@ class DisciplineGatekeeperTests(unittest.TestCase):
         labels = [
             "Symbol/Market/Focus transaction",
             "Portfolio investment goal (JSON)",
+            "Portfolio chips & headroom snapshot (JSON)",
             "Holding thesis & quantitative anchors (JSON)",
             "Missing-thesis flags (JSON)",
             "Aligned transactions (JSON)",
@@ -480,11 +482,18 @@ class DisciplineGatekeeperTests(unittest.TestCase):
         positions = [user.index(label) for label in labels]
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("QuantGlass AI forecast", user)
-        self.assertIn("Do NOT issue any pass/fail verdict", messages[0]["content"])
-        self.assertTrue(messages[0]["content"].endswith(
+        sys_prompt = messages[0]["content"]
+        self.assertIn("goalAndHeadroomPriorities", sys_prompt)
+        self.assertIn("fundamentalsAndThesisCheck", sys_prompt)
+        self.assertIn("NEVER scold, lecture, interrogate, grade", sys_prompt)
+        self.assertIn("NEVER mention missing transaction notes/reasons", sys_prompt)
+        self.assertIn("Do NOT issue any pass/fail verdict", sys_prompt)
+        self.assertNotIn("auditing", sys_prompt)
+        self.assertNotIn('"disciplineAndFlaws"', sys_prompt)
+        self.assertTrue(sys_prompt.endswith(
             "Do NOT include any investment disclaimer or boilerplate warning text. Output JSON only, with no markdown fences and no extra prose."
         ))
-        self.assertNotIn("gbm", (messages[0]["content"] + user).lower())
+        self.assertNotIn("gbm", (sys_prompt + user).lower())
 
     def _run_all(self, ledger=None, llm=None, **over):
         kwargs = {
@@ -525,13 +534,14 @@ class DisciplineGatekeeperTests(unittest.TestCase):
         self.assertEqual(result["instrumentCount"], 2)
         self.assertEqual(result["instruments"], ["TW:2330", "US:NVDA"])
         self.assertEqual(result["txTotalCount"], 2)
-        self.assertTrue(result["missingThesisFlags"]["missingTradeReasons"])
-        self.assertTrue(result["missingThesisFlags"]["hasAnyMissing"])
+        self.assertFalse(result["missingThesisFlags"]["missingTradeReasons"])
+        self.assertFalse(result["missingThesisFlags"]["hasAnyMissing"])
         self.assertFalse(result["missingThesisFlags"]["missingHoldingThesis"])
         self.assertEqual(llm.calls, 1)
         self.assertEqual(macro.calls, 1)
         self.assertEqual(chart.calls, 2)
         prompt = "\n".join(m["content"] for m in llm.captured[0]["messages"])
+        self.assertIn("Portfolio chips & headroom snapshot (JSON)", prompt)
         self.assertIn("All instruments detail", prompt)
         self.assertIn("NVDA", prompt)
         self.assertIn("2330", prompt)
@@ -740,6 +750,114 @@ class DisciplineGatekeeperTests(unittest.TestCase):
         self.assertEqual(llm.calls, 2)
 
         r4, _ = self._run_all(ledger=ledger, llm=llm, watchlist=[], force_refresh=False)
+        self.assertFalse(r4["cached"])
+        self.assertEqual(llm.calls, 3)
+
+    def test_compute_portfolio_headroom_weights_cash_and_lots(self):
+        ledger = {
+            "portfolio": {
+                "holdings": [
+                    {
+                        "market": "TW", "symbol": "2330", "name": "台積電",
+                        "quantity": 1000, "averageCost": 500, "targetWeightPct": 25,
+                        "longTermTargetPrice": 1200,
+                    },
+                    {
+                        "market": "JP", "symbol": "7203", "name": "Toyota",
+                        "quantity": 500, "averageCost": 2000, "targetWeightPct": 40,
+                        "longTermTargetPrice": 3500,
+                    },
+                    {
+                        "market": "US", "symbol": "NVDA", "name": "NVIDIA",
+                        "quantity": 0, "averageCost": 100, "targetWeightPct": 10,
+                    },
+                ],
+                "cash": {"TWD": 500000, "USD": 10000, "JPY": 1000000},
+                "targetCashWeightPct": 15,
+            },
+            "quoteCache": {
+                "quotes": [
+                    {"market": "JP", "symbol": "7203", "price": 2500},
+                ],
+                "fx": {"rates": {"USD": 30.0, "JPY": 0.2}},
+                "fetchedAt": "2026-12-12T00:00:00Z",
+            },
+            "settings": {
+                "gapThresholdPct": 5,
+                "marketMinimumShares": {"TW": 1, "TWO": 1, "US": 1, "JP": 100},
+            },
+        }
+        # Live chart close supplies TW:2330 price (1000 TWD) missing from quoteCache.
+        # Stock TW:2330 = 1,000,000 TWD (unrealized +100%); JP:7203 = 500 * 2500 * 0.2 = 250,000 TWD (unrealized +25%)
+        # Cash = 500,000 + 300,000 + 200,000 = 1,000,000 TWD; Total = 2,250,000 TWD.
+        headroom = gatekeeper.compute_portfolio_headroom(ledger, live_prices={("TW", "2330"): 1000.0})
+        self.assertTrue(headroom["valuationComplete"])
+        self.assertEqual(headroom["totalStockTwd"], 1250000.0)
+        self.assertEqual(headroom["totalCashTwd"], 1000000.0)
+        self.assertEqual(headroom["totalAssetsTwd"], 2250000.0)
+        self.assertEqual(headroom["unallocatedTargetWeightPct"], 10.0)
+        self.assertAlmostEqual(headroom["actualCashWeightPct"], 44.44, places=2)
+        self.assertAlmostEqual(headroom["cashDriftPct"], 29.44, places=2)
+        self.assertEqual(headroom["overweightTrimChips"][0]["instrument"], "TW:2330")
+        self.assertEqual(headroom["overweightTrimChips"][0]["unrealizedPlPct"], 100.0)
+        self.assertEqual(headroom["overweightTrimChips"][0]["trimmableWholeShares"], 437)
+        self.assertEqual(headroom["underweightAddRoom"][0]["instrument"], "JP:7203")
+        # Target 40% of 2,250,000 = 900,000 TWD; current 250,000 -> diff -650,000 TWD -> -3,250,000 JPY / 2500 = 1300 shares (lot 100)
+        self.assertEqual(headroom["underweightAddRoom"][0]["addableWholeShares"], 1300)
+
+        # Missing FX degrades gracefully without crashing.
+        no_fx_ledger = json.loads(json.dumps(ledger))
+        no_fx_ledger["quoteCache"]["fx"] = None
+        degraded = gatekeeper.compute_portfolio_headroom(no_fx_ledger, live_prices={("TW", "2330"): 1000.0})
+        self.assertFalse(degraded["valuationComplete"])
+        self.assertIn("fx:USD", degraded["missingValuation"])
+        self.assertIn("fx:JPY", degraded["missingValuation"])
+        self.assertIsNone(degraded["totalAssetsTwd"])
+        self.assertEqual(degraded["holdingsHeadroom"][0]["unrealizedPlPct"], 100.0)
+
+    def test_parse_gatekeeper_response_supports_new_and_legacy_keys(self):
+        new_payload = json.dumps({
+            "goalAndHeadroomPriorities": ["現金水位充裕，可優先留意低配部位", "TW:2330 權重超配且獲利墊厚"],
+            "fundamentalsAndThesisCheck": ["毛利率維持預期區間"],
+        }, ensure_ascii=False)
+        parsed = gatekeeper.parse_gatekeeper_response(new_payload, "zh-Hant")
+        self.assertEqual(parsed["verdict"], "")
+        self.assertEqual(parsed["disciplineAndFlaws"], ["現金水位充裕，可優先留意低配部位", "TW:2330 權重超配且獲利墊厚"])
+        self.assertEqual(parsed["financialsVsThesisGap"], ["毛利率維持預期區間"])
+
+    def test_compact_tx_omits_empty_note_and_other_reason(self):
+        bars = make_bars(count=40)
+        tx_blank = make_tx(tx_id="tx_blank", date=bars[-1]["date"], reasonCat="other", note="   ")
+        tx_noted = make_tx(tx_id="tx_noted", date=bars[-1]["date"], reasonCat="add_position", note="逢回加碼")
+        aligned, _ = gatekeeper.align_transactions_to_bars([tx_blank, tx_noted], bars)
+        c_blank = gatekeeper._compact_tx_for_prompt(aligned[0])
+        c_noted = gatekeeper._compact_tx_for_prompt(aligned[1])
+        self.assertNotIn("note", c_blank)
+        self.assertNotIn("reasonCat", c_blank)
+        self.assertEqual(c_noted["note"], "逢回加碼")
+        self.assertEqual(c_noted["reasonCat"], "add_position")
+
+    def test_cash_or_target_weight_change_invalidates_cache(self):
+        llm = FakeGatekeeperLLM()
+        ledger1 = make_ledger()
+        r1, _ = self._run(ledger=ledger1, llm=llm)
+        self.assertFalse(r1["cached"])
+        self.assertEqual(llm.calls, 1)
+
+        r2, _ = self._run(ledger=ledger1, llm=llm)
+        self.assertTrue(r2["cached"])
+        self.assertEqual(llm.calls, 1)
+
+        ledger_more_cash = make_ledger()
+        ledger_more_cash["portfolio"]["cash"]["TWD"] = 9999999
+        r3, _ = self._run(ledger=ledger_more_cash, llm=llm)
+        self.assertFalse(r3["cached"])
+        self.assertEqual(llm.calls, 2)
+
+        ledger_cash_target = make_ledger()
+        ledger_cash_target["portfolio"]["cash"]["TWD"] = 9999999
+        ledger_cash_target["portfolio"]["targetCashWeightPct"] = 20
+        r4, _ = self._run(ledger=ledger_cash_target, llm=llm)
         self.assertFalse(r4["cached"])
         self.assertEqual(llm.calls, 3)
 
