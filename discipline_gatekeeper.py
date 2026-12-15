@@ -49,13 +49,15 @@ from watchlist_financials import (
 # Constants & budgets (D-03, D-06, D-10, D-11, D-14, D-15)
 # ──────────────────────────────────────────────────────────────────────────────
 
-GATEKEEPER_SCHEMA_VERSION = "v2"
+GATEKEEPER_SCHEMA_VERSION = "v3"
 VALID_VERDICTS = ("aligned", "minor_deviation", "severe_flaw")
 MAX_TRANSACTIONS_IN_PROMPT = 30
 GATEKEEPER_LLM_TIMEOUT_SEC = 90.0
 MAX_GATEKEEPER_CACHE_ENTRIES = 128
 MAX_ALL_INSTRUMENTS_IN_PROMPT = 25
 MAX_ALL_TXS_PER_INSTRUMENT = 10
+_MARKET_CURRENCY: dict[str, str] = {"TW": "TWD", "TWO": "TWD", "US": "USD", "JP": "JPY"}
+_DEFAULT_MIN_SHARES: dict[str, int] = {"TW": 1, "TWO": 1, "US": 1, "JP": 100}
 
 _VERDICT_ALIASES: dict[str, str] = {
     "aligned": "aligned",
@@ -364,8 +366,6 @@ def _compact_tx_for_prompt(row: dict) -> dict:
         "quantity": row.get("quantity"),
         "price": row.get("price"),
         "currency": row.get("currency"),
-        "reasonCat": row.get("reasonCat"),
-        "note": row.get("note"),
         "isReversal": bool(row.get("isReversal") or row.get("reversalOf")),
         "barAligned": row.get("barAligned"),
         "barDate": row.get("barDate"),
@@ -377,6 +377,12 @@ def _compact_tx_for_prompt(row: dict) -> dict:
         "ma60DeviationPct": row.get("ma60DeviationPct"),
         "range252dPositionPct": row.get("range252dPositionPct"),
     }
+    reason_cat = str(row.get("reasonCat") or "").strip()
+    if reason_cat and reason_cat != "other":
+        compact["reasonCat"] = reason_cat
+    note = str(row.get("note") or "").strip()
+    if note:
+        compact["note"] = note
     if row.get("reversalOf"):
         compact["reversalOf"] = row.get("reversalOf")
     return compact
@@ -424,34 +430,332 @@ def _holding_cache_digest(holding: dict | None) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _portfolio_headroom_digest(ledger: dict | None) -> str:
+    """Build a deterministic digest of cash, target weights, settings, quotes, and FX."""
+    doc = ledger if isinstance(ledger, dict) else {}
+    portfolio = doc.get("portfolio") if isinstance(doc.get("portfolio"), dict) else {}
+    cash = portfolio.get("cash") if isinstance(portfolio.get("cash"), dict) else {}
+    holdings = portfolio.get("holdings") if isinstance(portfolio.get("holdings"), list) else []
+    quote_cache = doc.get("quoteCache") if isinstance(doc.get("quoteCache"), dict) else {}
+    settings = doc.get("settings") if isinstance(doc.get("settings"), dict) else {}
+    fx = quote_cache.get("fx") if isinstance(quote_cache.get("fx"), dict) else {}
+    fx_rates = fx.get("rates") if isinstance(fx.get("rates"), dict) else {}
+    min_shares = settings.get("marketMinimumShares") if isinstance(settings.get("marketMinimumShares"), dict) else {}
+
+    holding_rows = sorted(
+        "|".join([
+            str((h or {}).get("market") or "").strip().upper(),
+            _base_symbol((h or {}).get("symbol")),
+            str((h or {}).get("quantity") or ""),
+            str((h or {}).get("averageCost") or ""),
+            str((h or {}).get("targetWeightPct") or ""),
+            str((h or {}).get("longTermTargetPrice") or ""),
+            _dump_json((h or {}).get("manualPriceOverride")),
+        ])
+        for h in holdings
+        if isinstance(h, dict)
+    )
+    quote_rows = sorted(
+        "|".join([
+            str((q or {}).get("market") or "").strip().upper(),
+            _base_symbol((q or {}).get("symbol")),
+            str((q or {}).get("price") or ""),
+        ])
+        for q in (quote_cache.get("quotes") if isinstance(quote_cache.get("quotes"), list) else [])
+        if isinstance(q, dict)
+    )
+    payload = {
+        "cash": {cur: cash.get(cur) for cur in ("TWD", "USD", "JPY")},
+        "targetCashWeightPct": portfolio.get("targetCashWeightPct"),
+        "gapThresholdPct": settings.get("gapThresholdPct"),
+        "marketMinimumShares": {mkt: min_shares.get(mkt) for mkt in _VALID_MARKETS},
+        "fxRates": {cur: fx_rates.get(cur) for cur in ("USD", "JPY")},
+        "quotesFetchedAt": quote_cache.get("fetchedAt"),
+        "quotes": quote_rows,
+        "holdings": holding_rows,
+    }
+    return hashlib.sha256(_dump_json(payload).encode("utf-8")).hexdigest()
+
+
+def compute_portfolio_headroom(
+    ledger: dict | None,
+    live_prices: dict[tuple[str, str], float] | None = None,
+) -> dict[str, Any]:
+    """Compute portfolio cash buffer, weight drift, profit cushions, and whole-share adjustment room.
+
+    Pure stdlib computation mirroring PortfolioEngine math (never mutates ``ledger``).
+    """
+    doc = ledger if isinstance(ledger, dict) else {}
+    portfolio = doc.get("portfolio") if isinstance(doc.get("portfolio"), dict) else {}
+    holdings = portfolio.get("holdings") if isinstance(portfolio.get("holdings"), list) else []
+    cash_raw = portfolio.get("cash") if isinstance(portfolio.get("cash"), dict) else {}
+    target_cash_pct = max(0.0, _finite_float(portfolio.get("targetCashWeightPct")) or 0.0)
+    quote_cache = doc.get("quoteCache") if isinstance(doc.get("quoteCache"), dict) else {}
+    settings = doc.get("settings") if isinstance(doc.get("settings"), dict) else {}
+
+    raw_gap = _finite_float(settings.get("gapThresholdPct"))
+    gap_threshold_pct = raw_gap if (raw_gap is not None and raw_gap > 0) else 5.0
+
+    min_shares_map = dict(_DEFAULT_MIN_SHARES)
+    raw_min_shares = settings.get("marketMinimumShares")
+    if isinstance(raw_min_shares, dict):
+        for mkt in _VALID_MARKETS:
+            val = raw_min_shares.get(mkt)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                min_shares_map[mkt] = val
+            else:
+                fval = _finite_float(val)
+                if fval is not None and fval >= 1 and fval.is_integer():
+                    min_shares_map[mkt] = int(fval)
+
+    cash_native = {
+        cur: round(max(0.0, _finite_float(cash_raw.get(cur)) or 0.0), 2)
+        for cur in ("TWD", "USD", "JPY")
+    }
+
+    fx_rates: dict[str, float] = {"TWD": 1.0}
+    raw_fx = quote_cache.get("fx") if isinstance(quote_cache.get("fx"), dict) else {}
+    raw_rates = raw_fx.get("rates") if isinstance(raw_fx.get("rates"), dict) else {}
+    for cur in ("USD", "JPY"):
+        rate = _finite_float(raw_rates.get(cur))
+        if rate is not None and rate > 0:
+            fx_rates[cur] = rate
+
+    quote_map: dict[tuple[str, str], float] = {}
+    raw_quotes = quote_cache.get("quotes") if isinstance(quote_cache.get("quotes"), list) else []
+    for q in raw_quotes:
+        if not isinstance(q, dict):
+            continue
+        qmkt = str(q.get("market") or "").strip().upper()
+        qsym = _base_symbol(q.get("symbol"))
+        qprice = _finite_float(q.get("price"))
+        if qmkt in _VALID_MARKETS and qsym and qprice is not None and qprice > 0:
+            quote_map[(qmkt, qsym)] = qprice
+
+    total_stock_target_pct = round(
+        sum(max(0.0, _finite_float(h.get("targetWeightPct")) or 0.0) for h in holdings if isinstance(h, dict)),
+        2,
+    )
+    unallocated_target_pct = round(max(0.0, 100.0 - total_stock_target_pct - target_cash_pct), 2)
+
+    missing_valuation: list[str] = []
+    for cur in ("USD", "JPY"):
+        if cash_native[cur] > 0 and cur not in fx_rates:
+            missing_valuation.append(f"fx:{cur}")
+
+    resolved_holdings: list[dict[str, Any]] = []
+    for h in holdings:
+        if not isinstance(h, dict):
+            continue
+        qty = _finite_float(h.get("quantity")) or 0.0
+        if qty <= 0:
+            continue
+        mkt = str(h.get("market") or "").strip().upper()
+        base = _base_symbol(h.get("symbol"))
+        if mkt not in _VALID_MARKETS or not base:
+            continue
+
+        cur = _MARKET_CURRENCY[mkt]
+        if cur != "TWD" and cur not in fx_rates and f"fx:{cur}" not in missing_valuation:
+            missing_valuation.append(f"fx:{cur}")
+
+        live_p = _finite_float((live_prices or {}).get((mkt, base)))
+        manual_obj = h.get("manualPriceOverride") if isinstance(h.get("manualPriceOverride"), dict) else {}
+        manual_p = _finite_float(manual_obj.get("price"))
+        cache_p = _finite_float(quote_map.get((mkt, base)))
+        current_price: float | None = None
+        for cand in (live_p, manual_p, cache_p):
+            if cand is not None and cand > 0:
+                current_price = cand
+                break
+        if current_price is None:
+            missing_key = f"quote:{mkt}:{base}"
+            if missing_key not in missing_valuation:
+                missing_valuation.append(missing_key)
+
+        avg_cost = _finite_float(h.get("averageCost"))
+        target_weight_pct = max(0.0, _finite_float(h.get("targetWeightPct")) or 0.0)
+        long_term_target = _finite_float(h.get("longTermTargetPrice"))
+        if long_term_target is not None and long_term_target <= 0:
+            long_term_target = None
+
+        unrealized_pl_native: float | None = None
+        unrealized_pl_pct: float | None = None
+        if current_price is not None and avg_cost is not None and avg_cost >= 0:
+            unrealized_pl_native = round((current_price - avg_cost) * qty, 2)
+            if avg_cost > 0:
+                unrealized_pl_pct = round((current_price - avg_cost) / avg_cost * 100.0, 2)
+
+        upside_to_target_pct: float | None = None
+        if current_price is not None and current_price > 0 and long_term_target is not None:
+            upside_to_target_pct = round((long_term_target - current_price) / current_price * 100.0, 2)
+
+        resolved_holdings.append({
+            "instrument": f"{mkt}:{base}",
+            "market": mkt,
+            "symbol": base,
+            "name": h.get("name"),
+            "currency": cur,
+            "quantity": qty,
+            "averageCost": round(avg_cost, 4) if avg_cost is not None else None,
+            "currentPrice": round(current_price, 4) if current_price is not None else None,
+            "unrealizedPlNative": unrealized_pl_native,
+            "unrealizedPlPct": unrealized_pl_pct,
+            "targetWeightPct": round(target_weight_pct, 2),
+            "longTermTargetPrice": round(long_term_target, 4) if long_term_target is not None else None,
+            "upsideToTargetPct": upside_to_target_pct,
+            "lotSize": min_shares_map.get(mkt, 1),
+            "_rawPrice": current_price,
+            "_rate": fx_rates.get(cur),
+        })
+
+    valuation_complete = len(missing_valuation) == 0
+    total_stock_twd: float | None = None
+    total_cash_twd: float | None = None
+    total_assets_twd: float | None = None
+    actual_cash_pct: float | None = None
+    cash_drift_pct: float | None = None
+    deployable_excess_cash_twd: float | None = None
+    overweight_chips: list[dict[str, Any]] = []
+    underweight_room: list[dict[str, Any]] = []
+    within_tolerance_count = 0
+
+    if valuation_complete:
+        stock_twd_raw = sum(
+            item["quantity"] * float(item["_rawPrice"]) * float(item["_rate"])
+            for item in resolved_holdings
+        )
+        cash_twd_raw = sum(
+            cash_native[cur] * fx_rates[cur]
+            for cur in ("TWD", "USD", "JPY")
+            if cur in fx_rates
+        )
+        assets_twd_raw = stock_twd_raw + cash_twd_raw
+        total_stock_twd = round(stock_twd_raw, 2)
+        total_cash_twd = round(cash_twd_raw, 2)
+        total_assets_twd = round(assets_twd_raw, 2)
+
+        if assets_twd_raw > 0:
+            actual_cash_pct = round(cash_twd_raw / assets_twd_raw * 100.0, 2)
+            cash_drift_pct = round(actual_cash_pct - target_cash_pct, 2)
+            deployable_excess_cash_twd = round(
+                cash_twd_raw - (assets_twd_raw * target_cash_pct / 100.0),
+                2,
+            )
+
+            for item in resolved_holdings:
+                price = float(item["_rawPrice"])
+                rate = float(item["_rate"])
+                lot_size = int(item["lotSize"])
+                target_pct = float(item["targetWeightPct"])
+
+                val_twd_raw = item["quantity"] * price * rate
+                current_weight_pct = round(val_twd_raw / assets_twd_raw * 100.0, 2)
+                weight_drift_pct = round(current_weight_pct - target_pct, 2)
+                if target_pct == 0:
+                    relative_drift_pct = 0.0 if current_weight_pct == 0 else None
+                else:
+                    relative_drift_pct = round((current_weight_pct - target_pct) / target_pct * 100.0, 2)
+
+                diff_twd = val_twd_raw - (assets_twd_raw * target_pct / 100.0)
+                diff_native = diff_twd / rate
+                if abs(diff_native) < 1e-9:
+                    side = "none"
+                    whole_shares = 0
+                else:
+                    side = "sell" if diff_native > 0 else "buy"
+                    raw_shares = math.floor(abs(diff_native) / price)
+                    whole_shares = (raw_shares // lot_size) * lot_size
+
+                actionable_drift = bool(
+                    whole_shares >= lot_size
+                    and (
+                        (target_pct == 0 and current_weight_pct > 0)
+                        or (relative_drift_pct is not None and abs(relative_drift_pct) >= gap_threshold_pct)
+                    )
+                )
+                if not actionable_drift:
+                    within_tolerance_count += 1
+
+                item["currentValueTwd"] = round(val_twd_raw, 2)
+                item["currentWeightPct"] = current_weight_pct
+                item["weightDriftPct"] = weight_drift_pct
+                item["relativeDriftPct"] = relative_drift_pct
+                item["rebalanceHeadroom"] = {
+                    "side": side if whole_shares > 0 else "none",
+                    "wholeShares": whole_shares,
+                    "lotSize": lot_size,
+                    "actionableDrift": actionable_drift,
+                }
+
+                if weight_drift_pct > 0.05:
+                    overweight_chips.append({
+                        "instrument": item["instrument"],
+                        "currentWeightPct": current_weight_pct,
+                        "targetWeightPct": item["targetWeightPct"],
+                        "weightDriftPct": weight_drift_pct,
+                        "unrealizedPlPct": item["unrealizedPlPct"],
+                        "trimmableWholeShares": whole_shares if side == "sell" else 0,
+                        "actionableDrift": actionable_drift,
+                    })
+                elif weight_drift_pct < -0.05:
+                    underweight_room.append({
+                        "instrument": item["instrument"],
+                        "currentWeightPct": current_weight_pct,
+                        "targetWeightPct": item["targetWeightPct"],
+                        "weightDriftPct": weight_drift_pct,
+                        "unrealizedPlPct": item["unrealizedPlPct"],
+                        "addableWholeShares": whole_shares if side == "buy" else 0,
+                        "actionableDrift": actionable_drift,
+                    })
+
+            overweight_chips.sort(key=lambda r: r["weightDriftPct"], reverse=True)
+            underweight_room.sort(key=lambda r: r["weightDriftPct"])
+        else:
+            deployable_excess_cash_twd = 0.0
+
+    holdings_headroom = [
+        {k: v for k, v in item.items() if not k.startswith("_")}
+        for item in resolved_holdings
+    ]
+
+    return {
+        "valuationComplete": valuation_complete,
+        "missingValuation": missing_valuation,
+        "gapThresholdPct": gap_threshold_pct,
+        "cashNative": cash_native,
+        "targetCashWeightPct": round(target_cash_pct, 2),
+        "unallocatedTargetWeightPct": unallocated_target_pct,
+        "totalAssetsTwd": total_assets_twd,
+        "totalStockTwd": total_stock_twd,
+        "totalCashTwd": total_cash_twd,
+        "actualCashWeightPct": actual_cash_pct,
+        "cashDriftPct": cash_drift_pct,
+        "deployableExcessCashTwd": deployable_excess_cash_twd,
+        "activeHoldingCount": len(holdings_headroom),
+        "withinToleranceCount": within_tolerance_count,
+        "overweightTrimChips": overweight_chips,
+        "underweightAddRoom": underweight_room,
+        "holdingsHeadroom": holdings_headroom,
+    }
+
+
 def extract_missing_thesis_flags(
     investment_goal: dict | None,
     holding: dict | None = None,
     transactions: list[dict] | None = None,
 ) -> dict:
-    """Detect missing portfolio-goal / transaction-reason baselines (D-03)."""
+    """Detect missing optional portfolio-goal baseline without penalizing omitted trade notes."""
     goal = investment_goal if isinstance(investment_goal, dict) else {}
     strategy = str(goal.get("strategy") or "").strip()
     principles = str(goal.get("allocationPrinciples") or "").strip()
     missing_goal = not strategy and not principles
-    non_rev = [
-        tx for tx in (transactions or [])
-        if isinstance(tx, dict) and not tx.get("reversalOf")
-    ]
-    missing_trade_reasons = bool(non_rev) and any(
-        not str(tx.get("note") or "").strip()
-        and (
-            not str(tx.get("reasonCat") or "").strip()
-            or str(tx.get("reasonCat") or "").strip() == "other"
-        )
-        for tx in non_rev
-    )
     return {
         "missingPortfolioGoal": missing_goal,
-        "missingTradeReasons": missing_trade_reasons,
+        "missingTradeReasons": False,
         "missingHoldingThesis": False,
         "missingInvalidationCondition": False,
-        "hasAnyMissing": bool(missing_goal or missing_trade_reasons),
+        "hasAnyMissing": bool(missing_goal),
     }
 
 
@@ -500,7 +804,7 @@ def _dump_json(value: Any) -> str:
 
 
 def build_gatekeeper_prompt(packet: dict, lang: str) -> list[dict]:
-    """Assemble the 2-message gatekeeper prompt in clean scope-specific layout.
+    """Assemble the 2-message supportive goal & headroom co-pilot prompt.
 
     The QuantGlass block is entirely absent when ``quantglassForecast`` is
     ``None`` (offline) — no substitute simulation is ever mentioned (D-11).
@@ -509,21 +813,25 @@ def build_gatekeeper_prompt(packet: dict, lang: str) -> list[dict]:
     packet = packet if isinstance(packet, dict) else {}
     scope = str(packet.get("scope") or "instrument")
     system = (
-        f"You are an objective investment discipline analyst auditing how trades relate to the investor's stated portfolio investment goal, transaction reasons/notes, and latest financials. "
+        "You are a calm, supportive investment goal & portfolio headroom co-pilot helping the investor stay aligned with their stated investment goal, "
+        "see what chips and adjustment headroom they currently have on hand, and decide what (if anything) deserves priority attention. "
         f"Respond ONLY in the requested UI locale: {locale}. "
-        "NEVER expose raw internal field names (such as ma20DeviationPct, range252dPositionPct, reasonCat, execVsClosePct, or reversalOf) in output prose; translate them into natural investment terms. "
+        "NEVER expose raw internal field names (such as ma20DeviationPct, range252dPositionPct, reasonCat, execVsClosePct, reversalOf, weightDriftPct, unrealizedPlPct, portfolioHeadroom, goalAndHeadroomPriorities, or fundamentalsAndThesisCheck) in output prose; translate them into natural investment terms. "
+        "Write each bullet directly as a natural, concise statement — do NOT add slogan-like prefixes or meta-labels (such as '降低精神占用的優先順序：', '降低追蹤負擔：', or '目標與配置對齊：'), and do NOT echo prompt instructions back to the user. "
         "Return a strict JSON object with ONLY these 2 keys: "
-        '"disciplineAndFlaws" (list of 1-5 concise, factual bullets covering trade execution, pacing, pricing, and alignment with the stated goal/notes), '
-        '"financialsVsThesisGap" (list of 1-5 concise, factual bullets comparing latest financials/valuation against the thesis or entry criteria). '
+        '"goalAndHeadroomPriorities" (list of 1-4 concise, practical bullets covering: (a) alignment with the portfolio investment goal and target allocation, (b) available chips and adjustment headroom such as cash buffer vs target cash, unallocated weight room, overweight positions with profit cushions vs underweight room, and current price vs Fib entry / moving averages / 52-week range with neutral trade cost/pacing context, and (c) 1-2 calm priority actions — or explicitly stating that positions are within tolerance and no immediate action is needed), '
+        '"fundamentalsAndThesisCheck" (list of 1-4 concise, factual bullets comparing latest financials, Reverse DCF expectations, valuation, and QuantGlass forecast when present against the holding thesis, invalidation conditions, or entry readiness, plus 1-2 concrete metrics worth watching next quarter). '
         "There is NO verdict, NO summary judgment, and NO third section. Do NOT pad bullets when data is sparse; write 1-2 pointed bullets if evidence is limited. "
-        "Do NOT issue any pass/fail verdict, severity label, or dogmatic assertion (such as '嚴重瑕疵', '符合紀律', '輕微偏離', '判定嚴重偏離', 'severe flaw', 'minor deviation', 'aligned'). Present objective, verifiable facts and data gaps only, leaving judgment to the investor. "
-        "Cite only exact trade dates, prices, MA20/MA60 deviations, 52-week range position, Fib entry, macro values, "
+        "NEVER scold, lecture, interrogate, grade, or treat the investor like a subordinate or subagent. "
+        "Omitted or blank transaction notes, omitted trade reasons, and blank holding thesis fields are normal low-friction bookkeeping — NEVER mention missing transaction notes/reasons, NEVER tell the investor to fill in trade notes, and NEVER infer or assert that trades without notes were blind, impulsive, emotional, or undisciplined. "
+        "Do NOT issue any pass/fail verdict, severity label, or dogmatic assertion (such as '嚴重瑕疵', '符合紀律', '輕微偏離', '判定嚴重偏離', 'severe flaw', 'minor deviation', 'aligned', '盲目追高', '缺乏紀律'). Present objective facts, chip headroom, and calm priority options only, leaving decisions to the investor. "
+        "Cite only exact trade dates, prices, weights, cash balances, MA20/MA60 deviations, 52-week range position, Fib entry, macro values, "
         "QuantGlass forecast (only when present in the input), and financials/Reverse DCF numbers provided in the input; "
         "NEVER fabricate missing numbers. "
         "Transactions with isReversal=true or non-empty reversalOf are accounting adjustments to correct bookkeeping, NOT real market trades — NEVER criticize them as discipline flaws. "
-        "When a focus transaction (focusTxId) is set, center disciplineAndFlaws on that transaction while still referencing the full symbol and portfolio context. "
-        f"{'This is a WHOLE-PORTFOLIO all-instruments summary review: audit discipline across ALL instruments listed in the input together against the portfolio goal; each bullet must cite market:symbol and prioritize recurring cross-instrument patterns and the largest financials-vs-thesis gaps. Instruments with isWatchlist=true and quantity=null (zero transactions) are watchlist candidates tracked for potential entry — evaluate entry criteria, valuation, and risk triggers rather than treating them as closed positions; closed positions are excluded from this review. ' if scope == 'all' else ''}"
-        "When missingThesisFlags.hasAnyMissing is true, explicitly note the missing portfolio goal or missing transaction reasons while still describing trade execution and financials objectively. "
+        "When a focus transaction (focusTxId) is set, center the transaction context in goalAndHeadroomPriorities on that record while still keeping the full symbol and portfolio headroom picture. "
+        f"{'This is a WHOLE-PORTFOLIO all-instruments summary: synthesize goal alignment, portfolio-wide cash and weight headroom, and top 1-3 priorities across ALL listed instruments together; each bullet must cite market:symbol and focus on the most actionable chip shifts or valuation gaps. Instruments with isWatchlist=true and quantity=null (zero transactions) are watchlist candidates tracked for potential entry — evaluate entry readiness, Fib/valuation buffer, and risk triggers rather than treating them as closed positions; closed positions are excluded from this summary. ' if scope == 'all' else ''}"
+        "When missingThesisFlags.missingPortfolioGoal is true, gently note once that the portfolio investment goal is not set yet without lecturing, and base priorities on target weights, cash buffer, price levels, and financials. "
         "Do NOT include any investment disclaimer or boilerplate warning text. Output JSON only, with no markdown fences and no extra prose."
     )
 
@@ -537,6 +845,7 @@ def build_gatekeeper_prompt(packet: dict, lang: str) -> list[dict]:
             })
         )
         blocks.append("Portfolio investment goal (JSON):\n" + _dump_json(packet.get("investmentGoal") or {}))
+        blocks.append("Portfolio chips & headroom snapshot (JSON):\n" + _dump_json(packet.get("portfolioHeadroom") or {}))
         blocks.append("Missing-baseline flags (JSON):\n" + _dump_json(packet.get("missingThesisFlags") or {}))
         macro = packet.get("macroSnapshot")
         if macro:
@@ -558,6 +867,7 @@ def build_gatekeeper_prompt(packet: dict, lang: str) -> list[dict]:
             })
         )
         blocks.append("Portfolio investment goal (JSON):\n" + _dump_json(packet.get("investmentGoal") or {}))
+        blocks.append("Portfolio chips & headroom snapshot (JSON):\n" + _dump_json(packet.get("portfolioHeadroom") or {}))
         blocks.append(
             "Holding thesis & quantitative anchors (JSON):\n" + _dump_json(packet.get("holdingThesis") or {})
         )
@@ -598,10 +908,11 @@ def build_gatekeeper_prompt(packet: dict, lang: str) -> list[dict]:
 def parse_gatekeeper_response(raw_content: str | dict, lang: str) -> dict:
     """Parse the LLM reply into the strict 2-section gatekeeper contract (D-14).
 
-    Returns ONLY ``{verdict, verdictSummary, disciplineAndFlaws,
-    financialsVsThesisGap}`` — extra keys (including any hallucinated third
-    section) are silently dropped.  Raises ``ValueError`` on non-JSON /
-    non-object payloads.
+    Accepts ``goalAndHeadroomPriorities`` / ``fundamentalsAndThesisCheck`` and
+    legacy ``disciplineAndFlaws`` / ``financialsVsThesisGap``, returning ONLY
+    ``{verdict, verdictSummary, disciplineAndFlaws, financialsVsThesisGap}``.
+    Extra keys (including any hallucinated third section) are silently dropped.
+    Raises ``ValueError`` on non-JSON / non-object payloads.
     """
     locale = _normalize_lang(lang)
     no_data = _NO_DATA_TEXT[locale]
@@ -626,15 +937,31 @@ def parse_gatekeeper_response(raw_content: str | dict, lang: str) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("LLM response JSON is not an object")
 
-    required_keys = ("disciplineAndFlaws", "financialsVsThesisGap")
-    if not any(k in payload for k in required_keys):
+    accepted_keys = (
+        "goalAndHeadroomPriorities",
+        "fundamentalsAndThesisCheck",
+        "disciplineAndFlaws",
+        "financialsVsThesisGap",
+    )
+    if not any(k in payload for k in accepted_keys):
         raise ValueError("LLM response missing required gatekeeper fields")
+
+    first_raw = (
+        payload.get("goalAndHeadroomPriorities")
+        if "goalAndHeadroomPriorities" in payload
+        else payload.get("disciplineAndFlaws")
+    )
+    second_raw = (
+        payload.get("fundamentalsAndThesisCheck")
+        if "fundamentalsAndThesisCheck" in payload
+        else payload.get("financialsVsThesisGap")
+    )
 
     return {
         "verdict": "",
         "verdictSummary": "",
-        "disciplineAndFlaws": _as_str_list(payload.get("disciplineAndFlaws"), no_data),
-        "financialsVsThesisGap": _as_str_list(payload.get("financialsVsThesisGap"), no_data),
+        "disciplineAndFlaws": _as_str_list(first_raw, no_data),
+        "financialsVsThesisGap": _as_str_list(second_raw, no_data),
     }
 
 
@@ -718,10 +1045,10 @@ def _default_financials_cache_getter(symbol: str, lang: str) -> dict | None:
 
 _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
     "zh-Hant": {
-        "init_single": "檢查快取與帳本資料 ({target})…",
-        "init_all": "準備全標的審查（共 {count} 檔標的，{tx_count} 筆交易）…",
-        "cache_hit": "命中快取，直接載入審查結果",
-        "chart": "抓取 5 年日 K 線與對齊交易紀錄 ({yahoo})…",
+        "init_single": "檢查快取與帳本籌碼 ({target})…",
+        "init_all": "準備全標的籌碼與目標盤點（共 {count} 檔標的，{tx_count} 筆紀錄）…",
+        "cache_hit": "命中快取，直接載入盤點結果",
+        "chart": "抓取 5 年日 K 線與對齊紀錄 ({yahoo})…",
         "fib": "計算費波那契進場參考價…",
         "macro": "抓取總經 5 指標快照…",
         "margin": "抓取融資融券餘額…",
@@ -730,8 +1057,8 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "qg_offline": "QuantGlass 離線，略過 AI 預測",
         "fin_phase7": "整理最新財報與估值（沿用 Phase 7 財報快取）…",
         "fin_live": "整理最新財報與估值（抓取即時基本面與財報）…",
-        "llm_single": "呼叫 LLM ({model}) 審查 {tx_count} 筆交易，等待模型回應…",
-        "parsing": "收到模型回應，解析審查報告…",
+        "llm_single": "呼叫 LLM ({model}) 盤點籌碼餘裕與優先事項（{tx_count} 筆紀錄），等待模型回應…",
+        "parsing": "收到模型回應，整理盤點建議…",
         "all_instruments_start": "平行抓取 {total} 檔標的 K 線、費波那契與基本面…",
         "all_instrument_done": "已打包標的 ({current}/{total})：{target}",
         "all_macro": "抓取總經 5 指標快照…",
@@ -739,13 +1066,13 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "all_qg_start": "QuantGlass 在線，平行抓取 {total} 檔標的 AI 預測…",
         "all_qg_done": "QuantGlass 預測 ({current}/{total})：{yahoo}",
         "all_qg_offline": "QuantGlass 離線，略過 AI 預測",
-        "llm_all": "打包完成，呼叫 LLM ({model}) 審查 {count} 檔標的，等待模型回應…",
+        "llm_all": "打包完成，呼叫 LLM ({model}) 盤點 {count} 檔標的籌碼餘裕與優先事項，等待模型回應…",
     },
     "zh-Hans": {
-        "init_single": "检查缓存与账本资料 ({target})…",
-        "init_all": "准备全标的审查（共 {count} 档标的，{tx_count} 笔交易）…",
-        "cache_hit": "命中缓存，直接载入审查结果",
-        "chart": "抓取 5 年日 K 线与对齐交易记录 ({yahoo})…",
+        "init_single": "检查缓存与账本筹码 ({target})…",
+        "init_all": "准备全标的筹码与目标盘点（共 {count} 档标的，{tx_count} 笔记录）…",
+        "cache_hit": "命中缓存，直接载入盘点结果",
+        "chart": "抓取 5 年日 K 线与对齐记录 ({yahoo})…",
         "fib": "计算斐波那契进场参考价…",
         "macro": "抓取宏观 5 指标快照…",
         "margin": "抓取融资融券余额…",
@@ -754,8 +1081,8 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "qg_offline": "QuantGlass 离线，略过 AI 预测",
         "fin_phase7": "整理最新财报与估值（沿用 Phase 7 财报缓存）…",
         "fin_live": "整理最新财报与估值（抓取实时基本面与财报）…",
-        "llm_single": "调用 LLM ({model}) 审查 {tx_count} 笔交易，等待模型响应…",
-        "parsing": "收到模型响应，解析审查报告…",
+        "llm_single": "调用 LLM ({model}) 盘点筹码余裕与优先事项（{tx_count} 笔记录），等待模型响应…",
+        "parsing": "收到模型响应，整理盘点建议…",
         "all_instruments_start": "并行抓取 {total} 档标的 K 线、斐波那契与基本面…",
         "all_instrument_done": "已打包标的 ({current}/{total})：{target}",
         "all_macro": "抓取宏观 5 指标快照…",
@@ -763,13 +1090,13 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "all_qg_start": "QuantGlass 在线，并行抓取 {total} 档标的 AI 预测…",
         "all_qg_done": "QuantGlass 预测 ({current}/{total})：{yahoo}",
         "all_qg_offline": "QuantGlass 离线，略过 AI 预测",
-        "llm_all": "打包完成，调用 LLM ({model}) 审查 {count} 档标的，等待模型响应…",
+        "llm_all": "打包完成，调用 LLM ({model}) 盘点 {count} 档标的筹码余裕与优先事项，等待模型响应…",
     },
     "en": {
-        "init_single": "Checking cache and ledger ({target})…",
-        "init_all": "Preparing all-instruments review ({count} instruments, {tx_count} trades)…",
-        "cache_hit": "Cache hit — loading saved review",
-        "chart": "Fetching 5y daily OHLCV & aligning trades ({yahoo})…",
+        "init_single": "Checking cache and portfolio headroom ({target})…",
+        "init_all": "Preparing all-instruments headroom & goal check ({count} instruments, {tx_count} records)…",
+        "cache_hit": "Cache hit — loading saved guidance",
+        "chart": "Fetching 5y daily OHLCV & aligning records ({yahoo})…",
         "fib": "Computing Fibonacci entry price…",
         "macro": "Fetching 5-series macro snapshot…",
         "margin": "Fetching margin balance…",
@@ -778,8 +1105,8 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "qg_offline": "QuantGlass offline — skipping AI forecast",
         "fin_phase7": "Assembling financials (reusing Phase 7 cache)…",
         "fin_live": "Assembling financials (fetching live fundamentals & filing)…",
-        "llm_single": "Calling LLM ({model}) to audit {tx_count} trades; waiting for response…",
-        "parsing": "Response received; parsing review report…",
+        "llm_single": "Calling LLM ({model}) to check headroom & priorities ({tx_count} records); waiting for response…",
+        "parsing": "Response received; organizing priority guidance…",
         "all_instruments_start": "Fetching candles, Fibonacci & fundamentals for {total} instruments…",
         "all_instrument_done": "Bundled ({current}/{total}): {target}",
         "all_macro": "Fetching 5-series macro snapshot…",
@@ -787,13 +1114,13 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "all_qg_start": "QuantGlass online — fetching AI forecasts ({total} instruments)…",
         "all_qg_done": "QuantGlass forecast ({current}/{total}): {yahoo}",
         "all_qg_offline": "QuantGlass offline — skipping AI forecast",
-        "llm_all": "Bundle ready; calling LLM ({model}) across {count} instruments; waiting for response…",
+        "llm_all": "Bundle ready; calling LLM ({model}) for headroom & priorities across {count} instruments; waiting for response…",
     },
     "ja": {
-        "init_single": "キャッシュと台帳を確認中 ({target})…",
-        "init_all": "全銘柄レビューを準備中（{count} 銘柄・{tx_count} 件の取引）…",
-        "cache_hit": "キャッシュヒット — レビュー結果を読込中",
-        "chart": "5年日足データ取得と取引照合 ({yahoo})…",
+        "init_single": "キャッシュと手元余力を確認中 ({target})…",
+        "init_all": "全銘柄の目標整合・手元余力チェックを準備中（{count} 銘柄・{tx_count} 件）…",
+        "cache_hit": "キャッシュヒット — 整理済みの提案を読込中",
+        "chart": "5年日足データ取得と履歴照合 ({yahoo})…",
         "fib": "フィボナッチ参入価格を算出中…",
         "macro": "マクロ5指標スナップショット取得中…",
         "margin": "信用残高を取得中…",
@@ -802,8 +1129,8 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "qg_offline": "QuantGlass オフライン — AI 予測を省略",
         "fin_phase7": "最新決算・バリュエーション整理（Phase 7 キャッシュ利用）…",
         "fin_live": "最新決算・バリュエーション整理（ライブ財務・開示取得）…",
-        "llm_single": "LLM ({model}) で {tx_count} 件の取引を審査中、応答待ち…",
-        "parsing": "モデル応答を受信、レポートを解析中…",
+        "llm_single": "LLM ({model}) で余力と優先事項を整理中（{tx_count} 件）、応答待ち…",
+        "parsing": "モデル応答を受信、優先提案を整理中…",
         "all_instruments_start": "{total} 銘柄の日足・フィボナッチ・財務を並列取得中…",
         "all_instrument_done": "集約完了 ({current}/{total})：{target}",
         "all_macro": "マクロ5指標スナップショット取得中…",
@@ -811,7 +1138,7 @@ _PROGRESS_MESSAGES: dict[str, dict[str, str]] = {
         "all_qg_start": "QuantGlass オンライン — {total} 銘柄の AI 予測を並列取得中…",
         "all_qg_done": "QuantGlass 予測 ({current}/{total})：{yahoo}",
         "all_qg_offline": "QuantGlass オフライン — AI 予測を省略",
-        "llm_all": "集約完了、LLM ({model}) で {count} 銘柄を審査中、応答待ち…",
+        "llm_all": "集約完了、LLM ({model}) で {count} 銘柄の余力と優先事項を整理中、応答待ち…",
     },
 }
 
@@ -944,6 +1271,7 @@ def run_discipline_gatekeeper(
     fiscal_period = str((phase7_hit or {}).get("fiscalPeriod") or "") if phase7_hit else ""
 
     # ── Step (0b): cache lookup keyed without any market/QuantGlass port. ──
+    headroom_digest = _portfolio_headroom_digest(ledger)
     lookup_key = build_gatekeeper_cache_key(
         market=market_norm,
         symbol=base,
@@ -956,7 +1284,7 @@ def run_discipline_gatekeeper(
         lang=locale,
         model=effective_model,
         tx_digest=_tx_cache_digest(sorted_txs),
-        holding_digest=_holding_cache_digest(holding),
+        holding_digest=f"{_holding_cache_digest(holding)}|{headroom_digest}",
         base_url=effective_base,
         is_demo=is_demo,
     )
@@ -1219,6 +1547,19 @@ def run_discipline_gatekeeper(
         data_sources.append("Live Fundamentals")
 
     # ── Prompt assembly (pinned packet layout). ──
+    live_prices: dict[tuple[str, str], float] = {}
+    snap_close = _finite_float(technical_snapshot.get("close"))
+    if snap_close is not None and snap_close > 0:
+        live_prices[(market_norm, base)] = snap_close
+    portfolio_headroom = compute_portfolio_headroom(ledger, live_prices=live_prices)
+    focus_holding_headroom = next(
+        (
+            item for item in (portfolio_headroom.get("holdingsHeadroom") or [])
+            if item.get("market") == market_norm and item.get("symbol") == base
+        ),
+        None,
+    )
+
     holding_packet: dict[str, Any] = {}
     if isinstance(holding, dict):
         holding_packet = {
@@ -1228,6 +1569,7 @@ def run_discipline_gatekeeper(
             "longTermTargetPrice": holding.get("longTermTargetPrice"),
             "averageCost": holding.get("averageCost"),
             "quantity": holding.get("quantity"),
+            "headroom": focus_holding_headroom,
         }
     packet = {
         "symbol": base,
@@ -1236,6 +1578,7 @@ def run_discipline_gatekeeper(
         "focusTxId": focus_tx_id,
         "isClosedPosition": is_closed_position,
         "investmentGoal": investment_goal,
+        "portfolioHeadroom": portfolio_headroom,
         "holdingThesis": holding_packet,
         "missingThesisFlags": missing_flags,
         "alignedTransactions": [_compact_tx_for_prompt(r) for r in aligned_transactions],
@@ -1465,20 +1808,23 @@ def run_discipline_gatekeeper_all(
         (f"{mkt}:{base}", str((h or {}).get("thesisUpdatedAt") or ""))
         for mkt, base, h, _w in instruments
     ])
-    holding_digest = _all_scope_key_digest([
-        (
-            f"{mkt}:{base}",
-            "|".join([
-                str((h or {}).get("quantity") or ""),
-                str((h or {}).get("averageCost") or ""),
-                str((h or {}).get("targetWeightPct") or ""),
-                str((h or {}).get("longTermTargetPrice") or ""),
-                str((h or {}).get("thesisUpdatedAt") or ""),
-                "1" if w is not None else "0",
-                str((w or {}).get("name") or ""),
-            ]),
-        )
-        for mkt, base, h, w in instruments
+    holding_digest = "|".join([
+        _all_scope_key_digest([
+            (
+                f"{mkt}:{base}",
+                "|".join([
+                    str((h or {}).get("quantity") or ""),
+                    str((h or {}).get("averageCost") or ""),
+                    str((h or {}).get("targetWeightPct") or ""),
+                    str((h or {}).get("longTermTargetPrice") or ""),
+                    str((h or {}).get("thesisUpdatedAt") or ""),
+                    "1" if w is not None else "0",
+                    str((w or {}).get("name") or ""),
+                ]),
+            )
+            for mkt, base, h, w in instruments
+        ]),
+        _portfolio_headroom_digest(ledger),
     ])
     instrument_keys = [f"{mkt}:{base}" for mkt, base, _h, _w in instruments]
 
@@ -1792,9 +2138,18 @@ def run_discipline_gatekeeper_all(
     financials_source = "live_numbers_only" if any_live else ("phase7_cache" if any_phase7 else "unavailable")
     fiscal_period_joined = ", ".join(fiscal_periods)
 
+    live_prices_all: dict[tuple[str, str], float] = {}
+    for item in detail:
+        snap = item.get("technicalSnapshot") if isinstance(item.get("technicalSnapshot"), dict) else {}
+        close_px = _finite_float(snap.get("close"))
+        if close_px is not None and close_px > 0:
+            live_prices_all[(str(item.get("market") or ""), str(item.get("symbol") or ""))] = close_px
+    portfolio_headroom = compute_portfolio_headroom(ledger, live_prices=live_prices_all)
+
     packet = {
         "scope": "all",
         "investmentGoal": investment_goal,
+        "portfolioHeadroom": portfolio_headroom,
         "instruments": detail,
         "missingThesisFlags": missing_flags,
         "macroSnapshot": macro_snapshot,
