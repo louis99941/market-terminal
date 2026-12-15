@@ -232,21 +232,33 @@ def _fetch_yahoo_trailing_pe(symbol: str, timeout: float = 8.0) -> pd.DataFrame:
     )
 
 
+_NEGATIVE_CACHE_TTL_SEC = 300.0  # Retry unavailable series after 5 minutes; successful data keeps its normal TTL.
+
+
 def _get_cached_series(key: str, ttl_sec: float, fetcher: Any) -> pd.DataFrame:
     now = time.monotonic()
     with _CACHE_LOCK:
         cached = _SERIES_CACHE.get(key)
-        if cached is not None and (now - cached[0]) < ttl_sec:
-            return cached[1]
+        if cached is not None:
+            cached_ttl = ttl_sec if not cached[1].empty else min(ttl_sec, _NEGATIVE_CACHE_TTL_SEC)
+            if (now - cached[0]) < cached_ttl:
+                return cached[1]
     try:
         df = fetcher()
+        if df is None:
+            df = pd.DataFrame(columns=["timestamp", "value"])
     except Exception as exc:
         logger.warning("Macro series fetch failed for %s: %s", key, exc)
         df = pd.DataFrame(columns=["timestamp", "value"])
     with _CACHE_LOCK:
-        if df.empty and key in _SERIES_CACHE:
-            return _SERIES_CACHE[key][1]
-        _SERIES_CACHE[key] = (now, df)
+        cached = _SERIES_CACHE.get(key)
+        if df.empty and cached is not None and not cached[1].empty:
+            # Keep last known-good observations and cool down before retrying.
+            _SERIES_CACHE[key] = (time.monotonic(), cached[1])
+            return cached[1]
+        # Empty/error results get a short negative TTL rather than poisoning the
+        # six-hour successful-data cache after a transient provider outage.
+        _SERIES_CACHE[key] = (time.monotonic(), df)
     return df
 
 
