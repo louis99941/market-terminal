@@ -297,7 +297,12 @@ def _fetch_fred_clipped_level(series_id: str, lo: float, hi: float) -> pd.DataFr
 
 def _fetch_bond_spread_series() -> pd.DataFrame:
     """Fetch 10Y-2Y Treasury spread (FRED T10Y2Y), falling back to Yahoo ^TNX - ^IRX."""
-    df = _fetch_fred_csv("T10Y2Y")
+    try:
+        df = _fetch_fred_csv("T10Y2Y")
+    except Exception as exc:
+        # A FRED timeout must not prevent the documented Yahoo fallback.
+        logger.warning("FRED T10Y2Y unavailable; trying Yahoo fallback: %s", exc)
+        df = pd.DataFrame(columns=["timestamp", "value"])
     if not df.empty:
         df["value"] = np.clip(df["value"].to_numpy(dtype="float64"), -5.0, 5.0)
         return df
