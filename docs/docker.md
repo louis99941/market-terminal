@@ -29,9 +29,11 @@ Open `http://HOST:4173` (or the port configured by `WEB_PORT`).
 
 The `docker` branch workflow publishes these independent images to GHCR:
 
-- `ghcr.io/louis99941/market-terminal:web-arm64`
-- `ghcr.io/louis99941/market-terminal:gateway-arm64`
-- `ghcr.io/louis99941/market-terminal:kronos-cpu-arm64`
+- `ghcr.io/louis99941/market-terminal:web-latest`
+- `ghcr.io/louis99941/market-terminal:gateway-latest`
+- `ghcr.io/louis99941/market-terminal:kronos-latest`
+
+Each service also receives a `*-sha-<commit>` tag for rollback. The architecture is selected by the build workflow, so it is no longer embedded in the image tags.
 
 The Gateway and Kronos images can be pulled and tested independently before connecting them to the existing Web container.
 
